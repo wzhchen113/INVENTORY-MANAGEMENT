@@ -108,12 +108,18 @@ describe('app.json — permissions + device family (AC-18)', () => {
   });
 });
 
-describe('app.json — identity unchanged (AC-19)', () => {
+describe('app.json — identity pinned (AC-19)', () => {
+  // Owner decision 2026-11-21, before anything was registered with Apple or
+  // Google: the bundle/package id moved from com.towson.inventory to
+  // com.imr.inventory, and the slug from towson-inventory to
+  // restaurant-inventory. EAS binds a project to its slug, so the slug change
+  // came with a new EAS project (@wzhchen113/restaurant-inventory); the slug
+  // and projectId must move together.
   it('slug, bundle id, package, EAS projectId and owner are the pinned values', () => {
-    expect(app.slug).toBe('towson-inventory');
-    expect(app.ios.bundleIdentifier).toBe('com.towson.inventory');
-    expect(app.android.package).toBe('com.towson.inventory');
-    expect(app.extra.eas.projectId).toBe('8533e882-6bf6-45f8-bf57-e7b9d1c9bf57');
+    expect(app.slug).toBe('restaurant-inventory');
+    expect(app.ios.bundleIdentifier).toBe('com.imr.inventory');
+    expect(app.android.package).toBe('com.imr.inventory');
+    expect(app.extra.eas.projectId).toBe('da94b8f5-a6a9-43e6-97a0-278abadb74ca');
     expect(app.owner).toBe('wzhchen113');
   });
 });

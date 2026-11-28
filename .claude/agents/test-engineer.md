@@ -47,7 +47,7 @@ Combined runner: `npm run test:all` (jest + pgTAP). Typecheck gates: `npm run ty
 
 ## Hard rules — do not modify these files (even in tests)
 
-- The `slug` field in [app.json](app.json) (`towson-inventory` — possibly load-bearing for EAS/push).
+- The app identity in [app.json](app.json): slug `restaurant-inventory`, bundle/package id `com.imr.inventory`, EAS projectId (load-bearing for EAS builds and store listings).
 
 If a test needs one of these, surface as a question.
 

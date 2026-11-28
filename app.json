@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "I.M.R",
-    "slug": "towson-inventory",
+    "slug": "restaurant-inventory",
     "scheme": "imr",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -9,7 +9,7 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.towson.inventory",
+      "bundleIdentifier": "com.imr.inventory",
       "infoPlist": {
         "NSPhotoLibraryUsageDescription": "Used for item photos",
         "ITSAppUsesNonExemptEncryption": false
@@ -20,7 +20,7 @@
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#1A1A18"
       },
-      "package": "com.towson.inventory",
+      "package": "com.imr.inventory",
       "allowBackup": false,
       "permissions": [
         "RECEIVE_BOOT_COMPLETED",
@@ -54,11 +54,11 @@
         }
       ]
     ],
+    "owner": "wzhchen113",
     "extra": {
       "eas": {
-        "projectId": "8533e882-6bf6-45f8-bf57-e7b9d1c9bf57"
+        "projectId": "da94b8f5-a6a9-43e6-97a0-278abadb74ca"
       }
-    },
-    "owner": "wzhchen113"
+    }
   }
 }

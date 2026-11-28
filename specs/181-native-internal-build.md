@@ -141,6 +141,10 @@ As a store manager or staff member, I want I.M.R installed as a native app on my
 - Q: Which tiers and devices? → A: Phone tier only, iPhone only (`supportsTablet: false`). The desktop Cmd shell stays web-only; `breakpoints.ts` already forces the phone tier on native.
 - Q: Native push? → A: Out of scope; it goes to spec 182 after spec 180 lands. v1 removes the useless boot-time permission prompt and fixes the deprecated handler keys.
 - Q: Change the slug or bundle/package id? → A: No. Keep slug `towson-inventory` and id `com.towson.inventory`.
+  - **Superseded 2026-11-21 (owner).** Both were changed before anything was registered with Apple or Google (no App Store Connect record, no Play app, no signing credentials):
+    - the bundle/package id is now `com.imr.inventory` on iOS and Android;
+    - the slug is now `restaurant-inventory`. EAS binds a project to its slug, so this came with a new EAS project, `@wzhchen113/restaurant-inventory` (`extra.eas.projectId` `da94b8f5-a6a9-43e6-97a0-278abadb74ca`), and its `development` environment variables were recreated.
+    - AC-19 and its jest pin now check the new values. CLAUDE.md's "app.json app identity (DO NOT AUTO-CHANGE)" section records the decision.
 
 ## Non-blocking assumptions (PM defaults; the owner may override at review)
 These are not blockers. Each has a stated default so the architect can proceed.

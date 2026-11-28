@@ -34,7 +34,7 @@ These are concrete patterns from CLAUDE.md. Treat deviation as a real finding.
 - **`window.confirm` or `Alert.alert` called directly** instead of [src/utils/confirmAction.ts](src/utils/confirmAction.ts).
 - **Web-only APIs without a `Platform.OS === 'web'` guard.** Anything from `window`, `document`, `navigator`, or [src/lib/webPush.ts](src/lib/webPush.ts) reachable on native is a finding.
 - **Direct edits to files deleted in spec 025** (`AdminScreens.tsx`, `AppNavigator.tsx`, `featureFlags.ts`, `useSupabaseStore.ts`, `useJsonServerSync.ts`, `db.json`, `src/lib/api.ts`): Critical — the files are gone, the edit is a re-creation of legacy code.
-- **Changes to `app.json` `slug`** without explicit user approval: Critical (CLAUDE.md "app.json slug mismatch (DO NOT AUTO-FIX)").
+- **Changes to the `app.json` app identity** (slug, bundle/package id, EAS projectId) without explicit user approval: Critical (CLAUDE.md "app.json app identity (DO NOT AUTO-CHANGE)").
 - **Custom `current_setting('jwt...')` SQL** instead of using the `auth_is_admin()` / `auth_can_see_store()` helpers.
 - **Reintroduction of json-server or `db.json` patterns** in new code (both deleted in spec 025; re-introduction is Critical).
 - **New realtime channels** that don't follow the `store-{id}` / `brand-{id}` naming convention from [src/hooks/useRealtimeSync.ts](src/hooks/useRealtimeSync.ts).

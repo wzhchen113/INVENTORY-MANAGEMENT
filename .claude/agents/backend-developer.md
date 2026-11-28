@@ -31,9 +31,9 @@ You are a senior backend engineer for `imr-inventory`. You implement specs that 
 
 This is explicit project policy from CLAUDE.md. Never edit, even in passing:
 
-- The `slug` field in [app.json](app.json) — it says `towson-inventory` and may be load-bearing for EAS/push. Surface to the user as an open question if your spec implies it should change.
+- The app identity in [app.json](app.json): slug `restaurant-inventory`, bundle/package id `com.imr.inventory`, EAS projectId. It is load-bearing for EAS builds and store listings. Surface to the user as an open question if your spec implies it should change.
 
-(See CLAUDE.md "app.json slug mismatch (DO NOT AUTO-FIX)".)
+(See CLAUDE.md "app.json app identity (DO NOT AUTO-CHANGE)".)
 
 ## Conventions you must follow
 

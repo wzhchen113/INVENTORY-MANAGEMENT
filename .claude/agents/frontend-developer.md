@@ -68,9 +68,9 @@ Most code is shared via react-native-web, but be deliberate:
 
 ## Hard rules — do not modify these files
 
-- The `slug` field in [app.json](app.json) (`towson-inventory` — possibly load-bearing for EAS/push).
+- The app identity in [app.json](app.json): slug `restaurant-inventory`, bundle/package id `com.imr.inventory`, EAS projectId (load-bearing for EAS builds and store listings).
 
-(See CLAUDE.md "app.json slug mismatch (DO NOT AUTO-FIX)".)
+(See CLAUDE.md "app.json app identity (DO NOT AUTO-CHANGE)".)
 
 ## Tests
 

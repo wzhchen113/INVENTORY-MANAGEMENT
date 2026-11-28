@@ -28,7 +28,7 @@ Always probe these before finalizing scope. Most features touch at least one:
 - **Edge function or PostgREST?** New backend logic can be a Postgres RPC (called via `src/lib/db.ts`) or a Deno edge function (in `supabase/functions/`). The auth model differs — JWT-protected by default, but `staff-*` and `pwa-catalog` use a service-token bearer. Surface which path the user expects.
 - **Realtime?** If the feature changes data that other clients should see live, name the channel (`store-{id}` or `brand-{id}`) and call out the realtime publication gotcha as a risk.
 - **Web + native or web only?** Web ships to Vercel; native ships to EAS. Some features (web-push, certain CSS) are web-only. Ask.
-- **`app.json` slug.** If the feature touches build identifiers, app store listings, or push cert config, do NOT propose changing the `app.json` slug from `towson-inventory`. That is a load-bearing value pending explicit user approval (see CLAUDE.md "app.json slug mismatch (DO NOT AUTO-FIX)"). Surface as an open question instead.
+- **`app.json` slug.** If the feature touches build identifiers, app store listings, or push cert config, do NOT propose changing the `app.json` app identity (slug `restaurant-inventory`, bundle/package id `com.imr.inventory`, EAS projectId). Those are load-bearing values that change only with explicit user approval (see CLAUDE.md "app.json app identity (DO NOT AUTO-CHANGE)"). Surface as an open question instead.
 - **Tests.** Spec 022 landed three test tracks: jest, pgTAP DB tests, and shell smokes. If the feature needs tests, name the track in the spec — the test-engineer routes to the matching track.
 
 ## Spec format
@@ -73,7 +73,7 @@ After writing, change `Status:` to `READY_FOR_ARCH` and tell the user the spec i
 - Never write a spec without asking clarifying questions first. Vague specs cause rework downstream.
 - Never expand scope beyond what the user asked for. Tangential improvements go in "Out of scope (explicitly)" with a one-line rationale.
 - Acceptance criteria must be testable — "works well" is not acceptable; "RPC `create_recipe` returns 201 with `{id, name, ingredients[]}` shape and persists a row in `recipes`" is.
-- Never propose changing the `slug` field in `app.json` without explicit user approval — it may be load-bearing for EAS / push certificates (see CLAUDE.md "app.json slug mismatch (DO NOT AUTO-FIX)").
+- Never propose changing the `app.json` app identity (slug, bundle/package id, EAS projectId) without explicit user approval — it is load-bearing for EAS builds and store listings (see CLAUDE.md "app.json app identity (DO NOT AUTO-CHANGE)").
 - If the request is too vague to even ask good questions, ask the user to describe a concrete user scenario (one specific store manager doing one specific task).
 - Do not assign work to specific agents in the spec. The workflow is fixed: PM → architect → dev(s) → reviewers → release-coordinator. The spec describes WHAT, not WHO.
 

@@ -100,7 +100,7 @@ scripts/                      # one-off ts-node + curl smoke scripts; pgTAP runn
 - **Test framework.** See [tests/README.md](tests/README.md) — three tracks (jest, pgTAP DB tests, shell smokes). v1 ships infra + 1-2 example tests per track; retroactive coverage of past Criticals is a follow-up.
 - **CI workflows on disk.** Two active gates: [.github/workflows/test.yml](.github/workflows/test.yml) (jest + typechecks + pgTAP; Specs 022/024/025; Spec 047 added the `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24` workflow-level opt-in) and [.github/workflows/db-migrations-applied.yml](.github/workflows/db-migrations-applied.yml) (bi-directional migration drift, spec 064).
 - **Empty placeholders.** [.claude/agents/_archive/](.claude/agents/_archive/) and [.claude/worktrees/](.claude/worktrees/) are empty by design ([specs/](specs/) is now populated with 47 specs).
-- **Identity drift.** [app.json](app.json) `slug` is `towson-inventory` while [package.json](package.json) name and brand are `imr-inventory` / "2AM PROJECT".
+- **App identity.** [app.json](app.json) `slug` is `restaurant-inventory` and the iOS bundle / Android package id is `com.imr.inventory` (owner, 2026-11-21; formerly `towson-inventory` / `com.towson.inventory`). [package.json](package.json) name is `imr-inventory`. See "app.json app identity (DO NOT AUTO-CHANGE)" below.
 - **Stray asset.** `2AM_Project_Menu_Ingredients.xlsx` (19 KB) sits at repo root, not referenced by code.
 
 ## Agent workflow
@@ -245,10 +245,16 @@ One-time use. Moved to `.claude/agents/_archive/` immediately after this CLAUDE.
 ### Repo-root spreadsheet
 `2AM_Project_Menu_Ingredients.xlsx` is an outdated reference document from before the inventory database existed. To be moved to `/docs/archive/` or removed in a future cleanup pass. Not used by code. Agents should not modify it.
 
-### app.json slug mismatch (DO NOT AUTO-FIX)
-`app.json` has `slug: towson-inventory` from the project's original name. The package and brand are now `imr-inventory` / "2AM PROJECT". The `app.json` slug was never updated.
+### app.json app identity (DO NOT AUTO-CHANGE)
+On 2026-11-21, before anything was registered with Apple or Google, the owner changed the app identity in [app.json](app.json):
+- `slug`: `towson-inventory` → `restaurant-inventory`;
+- `ios.bundleIdentifier` / `android.package`: `com.towson.inventory` → `com.imr.inventory`;
+- `extra.eas.projectId`: now the EAS project `@wzhchen113/restaurant-inventory` (`da94b8f5-…`). The old `@wzhchen113/towson-inventory` project holds only test builds.
 
-**Agents must NOT change the `app.json` slug without explicit user approval.** This value may be load-bearing for EAS builds, app store identifiers, or push notification certificates. Surface any need to change it as an open question first.
+**Agents must NOT change the slug, bundle/package id or EAS projectId without explicit user approval.** Surface any need to change them as an open question first.
+- EAS binds a project to its slug. Changing the slug means a new EAS project, a new `projectId`, and recreating that project's EAS environment variables.
+- Once an App Store Connect record or a Play upload exists, the bundle/package id is permanent for that listing.
+- [src/lib/nativeAppConfig.spec181.test.ts](src/lib/nativeAppConfig.spec181.test.ts) pins all four values.
 
 ### Local edge runtime bind-mount captures CWD at boot
 
