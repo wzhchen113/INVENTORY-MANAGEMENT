@@ -66,6 +66,12 @@
       "stockChanged": "El inventario cambió — vuelve a contarlo",
       "stockUnchecked": "No se pudo verificar el inventario — cuéntalo"
     },
+    "nextVendor": {
+      "title": "Falta contar otro proveedor",
+      "body": "{vendor} todavía no se ha contado.",
+      "continue": "Continuar",
+      "later": "Contar después"
+    },
     "sheet": {
       "close": "Cerrar",
       "casesWell": "CJ ×{qty}",

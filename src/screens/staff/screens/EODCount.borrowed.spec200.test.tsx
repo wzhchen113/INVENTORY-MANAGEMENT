@@ -94,6 +94,7 @@ import { act } from '@testing-library/react-native';
 import { EODCount } from './EODCount';
 import { useStaffStore } from '../store/useStaffStore';
 import { todayIso } from '../lib/date';
+import { t } from '../i18n';
 import type { EodEntry, QueuedSubmission, ServerEodSource } from '../lib/types';
 
 const STORE = 'store-1';
@@ -206,6 +207,14 @@ function countedLabel(api: Api): string {
 function borrowedLabel(api: Api, itemId: string): string | null {
   const n = api.queryByTestId(`eod-borrowed-${itemId}`);
   return n ? String(n.props.children) : null;
+}
+
+// Spec 208 — after B submits, A (Sysco) is still red, so the post-submit
+// next-vendor prompt opens naming it.
+async function expectNextVendorPromptForSysco(api: Api) {
+  expect(String((await api.findByTestId('eod-next-vendor-body')).props.children)).toBe(
+    t('eod.nextVendor.body', { vendor: 'Sysco' }),
+  );
 }
 
 beforeEach(() => {
@@ -393,6 +402,8 @@ describe('EODCount — spec 200 shared item counted once', () => {
     expect((Toast.show as jest.Mock).mock.calls.map((c) => c[0].text2)).not.toContain('No counts entered');
     expect(await api.findByText('Edit')).toBeTruthy();
     expect(api.getByTestId(`eod-vendor-status-${B}`).props.accessibilityLabel).toBe('Submitted');
+    // Spec 208 — A is still red, so the next-vendor prompt names it.
+    await expectNextVendorPromptForSysco(api);
     // The copies are now B's OWN entries: locked view shows them, no label.
     await waitFor(() => expect(borrowedLabel(api, X)).toBeNull());
     expect(borrowedLabel(api, X2)).toBeNull();
@@ -490,6 +501,12 @@ describe('EODCount — spec 200 shared item counted once', () => {
     expect(await api.findByText('Edit')).toBeTruthy();
     // AC-15 — the server-source read ran again after the confirmed write.
     await waitFor(() => expect(mockFetchBorrowSources).toHaveBeenCalledTimes(2));
+    // Spec 208 — A is still red: the prompt names it; dismiss it with "Count
+    // later" before interacting with the locked screen.
+    await api.findByTestId('eod-next-vendor-sheet');
+    await expectNextVendorPromptForSysco(api);
+    fireEvent.press(api.getByTestId('eod-next-vendor-later'));
+    await waitFor(() => expect(api.queryByTestId('eod-next-vendor-sheet')).toBeNull());
     expect(borrowedLabel(api, X)).toBe('Counted under Sysco');
     expect(wellValue(api, X, 'units')).toBe('5');
     expect(api.getByTestId(`eod-well-${X}-units`).props.accessibilityState?.disabled).toBe(true);
@@ -515,6 +532,8 @@ describe('EODCount — spec 200 shared item counted once', () => {
     expect(mockSubmit.mock.calls[0][0].entries).toEqual([units(Y, 4)]);
     expect(borrowedLabel(api, X)).toBe('Counted under Sysco');
     expect(countedLabel(api)).toBe('2 of 2 counted');
+    // Spec 208 — queued counts as done for the prompt; A is still red.
+    await expectNextVendorPromptForSysco(api);
   });
 
   it('AC-14: a queued A submission by this user borrows (named from the chip list); another user\'s does not', async () => {
@@ -763,6 +782,8 @@ describe('EODCount — spec 200 AC-21 all-borrowed copies never fall back to the
     expect(borrowedLabel(api, X)).toBe('Counted under Sysco');
     expect(api.getByTestId(`eod-vendor-status-${B}`).props.accessibilityLabel).toBe('Not submitted');
     expect(useStaffStore.getState().eodQueue).toHaveLength(0);
+    // Spec 208 (AC-4 shape) — a failed submit opens no next-vendor prompt.
+    expect(api.queryByTestId('eod-next-vendor-sheet')).toBeNull();
 
     // Retry → the stock check runs again before the second submit.
     fireEvent.press(api.getByTestId('eod-submit'));
@@ -770,6 +791,8 @@ describe('EODCount — spec 200 AC-21 all-borrowed copies never fall back to the
     expect(mockFetchCurrentStock).toHaveBeenCalledTimes(2);
     expect(mockSubmit.mock.calls[1][1]).toEqual({ allowQueue: false });
     expect(await api.findByText('Edit')).toBeTruthy();
+    // Spec 208 — the successful retry opens the prompt naming A.
+    await expectNextVendorPromptForSysco(api);
   });
 
   it('mixed / own-count submits call submit without options (queue-on-network-failure unchanged)', async () => {
@@ -784,6 +807,8 @@ describe('EODCount — spec 200 AC-21 all-borrowed copies never fall back to the
     expect(mockSubmit.mock.calls[0]).toHaveLength(1);
     expect(mockFetchCurrentStock).not.toHaveBeenCalled();
     expect(await api.findByText('Edit')).toBeTruthy();
+    // Spec 208 — the queued submit opens the prompt naming A.
+    await expectNextVendorPromptForSysco(api);
   });
 });
 

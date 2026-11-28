@@ -38,6 +38,7 @@ import { QueueIndicator } from '../components/QueueIndicator';
 import { CountOrderDragList } from '../components/CountOrderDragList';
 import { StaffEodCountRow } from './eod/StaffEodCountRow';
 import { StaffKeypadSheet } from './eod/StaffKeypadSheet';
+import { StaffNextVendorSheet, type NextVendorOutcome } from './eod/StaffNextVendorSheet';
 import { supabase } from '../../../lib/supabase';
 import { notifyBackendError } from '../lib/notifyBackendError';
 import {
@@ -64,6 +65,7 @@ import {
 import { todayIso } from '../lib/date';
 import { fetchYesterdayIncomplete } from '../lib/yesterdayStatus';
 import { fetchSubmittedVendorIds } from '../lib/submittedStatus';
+import { nextUncountedVendor } from '../lib/nextVendor';
 import { fetchUpdatedItemIds } from '../lib/itemsUpdated';
 import { fetchBorrowSources } from '../lib/borrowSources';
 import {
@@ -295,6 +297,16 @@ async function fetchExistingSubmission(
 
 // ── screen ───────────────────────────────────────────────────────
 
+// Spec 208 §1 — the open post-submit prompt, scoped to the (store, count date)
+// it was raised in. The target vendor is not stored; it is derived at render.
+type PostSubmitPrompt = {
+  submittedVendorId: string;
+  storeId: string;
+  countIso: string;
+  outcome: NextVendorOutcome;
+  skippedCount?: number;
+};
+
 export function EODCount() {
   const c = useStaffColors();
   const T = useStaffTokens();
@@ -361,6 +373,14 @@ export function EODCount() {
   // (store, count date). Drives the per-chip red/green status badge. Best-effort:
   // a failed fetch leaves it empty (no false green).
   const [submittedVendorIds, setSubmittedVendorIds] = useState<Set<string>>(new Set());
+  // Spec 208 — the post-submit "another vendor needs counting" prompt. Set by
+  // `onSubmit` after a success / success-replay / queued outcome; the target
+  // vendor is DERIVED at render (`nextVendor` below) from the same
+  // `submittedVendorIds` the chip dots read, so it can never disagree with
+  // them (R3). `promptTokenRef` is bumped on any store / count-date / vendor
+  // change, so a submit whose scope changed mid-flight opens nothing (R11).
+  const [postSubmitPrompt, setPostSubmitPrompt] = useState<PostSubmitPrompt | null>(null);
+  const promptTokenRef = useRef(0);
   // Spec 086 — two per-item maps mirroring the admin worksheet's
   // case/unit split (un-keyed-by-vendor: the staff screen already scopes
   // to one selected vendor at a time).
@@ -423,6 +443,33 @@ export function EODCount() {
   // Local YYYY-MM-DD for the selected count date — the submission date key.
   const countIso = useMemo(() => todayIso(countDate), [countDate]);
   const isLate = dayOffset > 0;
+
+  // ─── Spec 208: post-submit next-vendor prompt ─────────────────────
+  // Stale guard (R11): any store / count-date / vendor change invalidates an
+  // in-flight submit's prompt and closes an open one. Keyed on the store ID,
+  // not the object, so an equal replacement object is not a scope change.
+  const activeStoreId = activeStore?.id;
+  useEffect(() => {
+    promptTokenRef.current += 1;
+    setPostSubmitPrompt(null);
+  }, [activeStoreId, countIso, selectedVendorId]);
+  // The target: the first red chip after the submitted vendor (wrapping).
+  // `null` ⇔ the sheet is hidden — including "every vendor counted" (R2) and a
+  // prompt whose scope no longer matches the screen (second guard layer).
+  const nextVendor = useMemo(() => {
+    if (!postSubmitPrompt || !activeStore) return null;
+    if (postSubmitPrompt.storeId !== activeStore.id) return null;
+    if (postSubmitPrompt.countIso !== countIso) return null;
+    return nextUncountedVendor(vendors, submittedVendorIds, postSubmitPrompt.submittedVendorId);
+  }, [postSubmitPrompt, activeStore, countIso, vendors, submittedVendorIds]);
+  // "Count later" / scrim / Android back (R7): close, nothing else.
+  const onNextVendorLater = useCallback(() => setPostSubmitPrompt(null), []);
+  // "Continue" (R6): exactly the chip-tap path.
+  const onNextVendorContinue = useCallback(() => {
+    const target = nextVendor;
+    setPostSubmitPrompt(null);
+    if (target) setSelectedVendorId(target.id);
+  }, [nextVendor]);
 
   // Spec 129 — SUBMITTED_LOCKED: the selected vendor has an existing submission
   // and we're not editing it. The Cases/Units inputs render read-only.
@@ -975,6 +1022,9 @@ export function EODCount() {
 
   const onSubmit = useCallback(async () => {
     if (!activeStore || !selectedVendorId || submitting) return;
+    // Spec 208 (R11) — captured before any await; a store / date / vendor
+    // change during the submit bumps the ref and suppresses the prompt.
+    const promptToken = promptTokenRef.current;
     if (items.length === 0) return;
     // Completeness gate — every item for this vendor must be counted (even a
     // typed "0") before submitting. A row is "counted" once EITHER its Cases
@@ -1189,6 +1239,20 @@ export function EODCount() {
         // Re-check the yesterday-incomplete nudge (a yesterday submit clears it).
         setSubmitTick((n) => n + 1);
       };
+      // Spec 208 (R1, R11) — raise the next-vendor prompt for this submit. The
+      // target is derived at render from the committed chip set (R3); this
+      // only records the scope. A stale token (scope changed mid-flight) opens
+      // nothing.
+      const openNextVendorPrompt = (kind: NextVendorOutcome, skippedCount?: number) => {
+        if (promptTokenRef.current !== promptToken) return;
+        setPostSubmitPrompt({
+          submittedVendorId: selectedVendorId,
+          storeId: activeStore.id,
+          countIso,
+          outcome: kind,
+          ...(skippedCount ? { skippedCount } : {}),
+        });
+      };
 
       if (outcome.kind === 'success') {
         // Spec 199 (R14) — the skipped-items notice rides the SINGLE success
@@ -1206,6 +1270,7 @@ export function EODCount() {
             : {}),
         });
         await enterLockedAfterWrite();
+        openNextVendorPrompt('success', outcome.skipped_count);
       } else if (outcome.kind === 'success-replay') {
         Toast.show({
           type: 'success',
@@ -1213,6 +1278,7 @@ export function EODCount() {
           position: 'bottom',
         });
         await enterLockedAfterWrite();
+        openNextVendorPrompt('success-replay');
       } else if (outcome.kind === 'forbidden') {
         setForbidden(true);
       } else if (outcome.kind === 'queued') {
@@ -1235,6 +1301,8 @@ export function EODCount() {
         });
         seedOwnFromCopies();
         setEditing(false);
+        // Spec 208 (R3) — no server reconcile here: the optimistic set decides.
+        openNextVendorPrompt('queued');
       } else {
         Toast.show({
           type: 'error',
@@ -1806,6 +1874,17 @@ export function EODCount() {
         onSkip={onSkip}
         onNext={onNext}
         onClose={closeSheet}
+      />
+
+      {/* Spec 208 — post-submit "another vendor needs counting" prompt.
+          Visible iff a red chip remains after the just-submitted vendor. */}
+      <StaffNextVendorSheet
+        visible={nextVendor !== null}
+        vendorName={nextVendor?.name ?? ''}
+        outcome={postSubmitPrompt?.outcome ?? null}
+        skippedCount={postSubmitPrompt?.skippedCount}
+        onContinue={onNextVendorContinue}
+        onLater={onNextVendorLater}
       />
     </SafeAreaView>
   );

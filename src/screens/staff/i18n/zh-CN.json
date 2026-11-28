@@ -66,6 +66,12 @@
       "stockChanged": "库存已变化 — 请重新清点",
       "stockUnchecked": "无法核对库存 — 请清点"
     },
+    "nextVendor": {
+      "title": "还有供应商需要盘点",
+      "body": "{vendor} 尚未盘点。",
+      "continue": "继续",
+      "later": "稍后盘点"
+    },
     "sheet": {
       "close": "关闭",
       "casesWell": "箱 ×{qty}",

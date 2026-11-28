@@ -66,6 +66,12 @@
       "stockChanged": "Stock changed since this count — count it again",
       "stockUnchecked": "Couldn't check stock — please count it"
     },
+    "nextVendor": {
+      "title": "Another vendor needs counting",
+      "body": "{vendor} hasn't been counted yet.",
+      "continue": "Continue",
+      "later": "Count later"
+    },
     "sheet": {
       "close": "Close",
       "casesWell": "CS ×{qty}",
