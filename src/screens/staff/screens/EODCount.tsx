@@ -1063,6 +1063,9 @@ export function EODCount() {
 
   const onSubmit = useCallback(async () => {
     if (!activeStore || !selectedVendorId || submitting) return;
+    // Spec 211 (R2): defense in depth behind the footer's disabled gate. While
+    // the list loads, `items` and the count maps are still the previous scope's.
+    if (listLoading) return;
     // Spec 208 (R11) — captured before any await; a store / date / vendor
     // change during the submit bumps the ref and suppresses the prompt.
     const promptToken = promptTokenRef.current;
@@ -1388,7 +1391,7 @@ export function EODCount() {
     } finally {
       setSubmitting(false);
     }
-  }, [activeStore, selectedVendorId, items, caseCounts, unitCounts, noNeed, submit, submitting, search, viewMode, savedIds, t, modeFor, isCounted, borrowedFor, loadBorrowSources, countIso, seedFromExisting]);
+  }, [activeStore, selectedVendorId, items, caseCounts, unitCounts, noNeed, submit, submitting, search, viewMode, savedIds, t, modeFor, isCounted, borrowedFor, loadBorrowSources, countIso, seedFromExisting, listLoading]);
 
   // Spec 103 — one shared row body, rendered by BOTH the default FlatList and
   // the Custom drag list, so the Custom view shows byte-identical rows (the
@@ -1897,6 +1900,8 @@ export function EODCount() {
       >
         <QueueIndicator pending={pending} draining={draining} testID="eod-queue-indicator" />
         <View style={styles.submitWrap}>
+          {/* Spec 211: the footer is inert while the list loads (`listLoading`).
+              The state behind the pane belongs to the previous scope. */}
           {/* Spec 129 — EDITING shows a Cancel affordance above the primary
               button (revert to the last-submitted values + re-lock). */}
           {existing != null && editing ? (
@@ -1904,6 +1909,7 @@ export function EODCount() {
               label={t('eod.cancel')}
               variant="secondary"
               onPress={onCancelEdit}
+              disabled={listLoading}
               testID="eod-cancel-edit"
             />
           ) : null}
@@ -1913,13 +1919,14 @@ export function EODCount() {
             <Button
               label={t('eod.edit')}
               onPress={() => setEditing(true)}
+              disabled={listLoading}
               testID="eod-submit"
             />
           ) : (
             <Button
               label={submitting ? t('eod.submitting') : t('eod.submit')}
               onPress={onSubmit}
-              disabled={items.length === 0 || forbidden}
+              disabled={items.length === 0 || forbidden || listLoading}
               loading={submitting}
               testID="eod-submit"
             />
