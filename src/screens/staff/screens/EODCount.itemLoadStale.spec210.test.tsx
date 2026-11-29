@@ -20,9 +20,14 @@
 // then resolve the held superseded read. AC-3, AC-6, AC-7 and AC-8 hold
 // CURRENT reads instead.
 
-import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, configure, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 jest.setTimeout(15000);
+// RNTL's 1 s default is too short for this file's first, cold render on a slow
+// runner: the schedule, item-load and render chain can take longer, and the
+// first findByTestId then times out (spec 209 AC-1, CI run 46238473151).
+// Passing waits still return as soon as the element appears.
+configure({ asyncUtilTimeout: 5000 });
 
 const mockSubmit = jest.fn();
 jest.mock('../hooks/useEodSubmit', () => ({

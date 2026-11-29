@@ -21,10 +21,15 @@
 // item-load reload (FU-1) has landed first and only the submit-path guard is
 // under test.
 
-import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, configure, fireEvent, render, waitFor } from '@testing-library/react-native';
 import Toast from 'react-native-toast-message';
 
 jest.setTimeout(15000);
+// RNTL's 1 s default is too short for this file's first, cold render on a slow
+// runner: the schedule, item-load and render chain can take longer, and the
+// first findByTestId then times out (spec 209 AC-1, CI run 46238473151).
+// Passing waits still return as soon as the element appears.
+configure({ asyncUtilTimeout: 5000 });
 
 const mockSubmit = jest.fn();
 jest.mock('../hooks/useEodSubmit', () => ({
