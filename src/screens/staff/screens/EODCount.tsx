@@ -15,7 +15,7 @@
 // EODCount reads the today_iso string in onSubmit, not at first
 // render.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -453,6 +453,20 @@ export function EODCount() {
     promptTokenRef.current += 1;
     setPostSubmitPrompt(null);
   }, [activeStoreId, countIso, selectedVendorId]);
+  // Spec 209 (design §1a) — the last COMMITTED (store, count date, vendor).
+  // `onSubmit`'s stale guards compare their start-of-submit scope against this
+  // at landing time. A layout effect (not a passive one) so the ref is updated
+  // inside the commit itself: any promise continuation that runs afterwards
+  // sees the committed scope, independent of when React flushes passive
+  // effects. Client-only (web is an SPA export), so no SSR warning.
+  const scopeRef = useRef<{ storeId: string | undefined; countIso: string; vendorId: string | null }>({
+    storeId: activeStoreId,
+    countIso,
+    vendorId: selectedVendorId,
+  });
+  useLayoutEffect(() => {
+    scopeRef.current = { storeId: activeStoreId, countIso, vendorId: selectedVendorId };
+  }, [activeStoreId, countIso, selectedVendorId]);
   // The target: the first red chip after the submitted vendor (wrapping).
   // `null` ⇔ the sheet is hidden — including "every vendor counted" (R2) and a
   // prompt whose scope no longer matches the screen (second guard layer).
@@ -810,26 +824,33 @@ export function EODCount() {
   // ─── load vendors for today on mount / when active store changes ──
   useEffect(() => {
     if (!activeStore) return;
+    // Spec 209 (R6) — one cancel flag for both reads: only the most recent run
+    // (store / count date) may land. A superseded run's response, rejection or
+    // `finally` changes nothing and reports nothing.
+    let cancelled = false;
     setLoading(true);
     setForbidden(false);
     // Vendors are scheduled per weekday, so a yesterday count loads
     // YESTERDAY's scheduled vendors (the ones that may have been missed).
     fetchVendorsForToday(activeStore.id, todayWeekday(countDate))
       .then((vs) => {
+        if (cancelled) return;
         setVendors(vs);
         setSelectedVendorId(vs[0]?.id ?? null);
       })
       .catch((err) => {
+        if (cancelled) return;
         notifyBackendError('fetchVendorsForToday', err);
         setVendors([]);
         setSelectedVendorId(null);
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
     // Spec 129 — per-vendor submitted status for the chip badges, in parallel
     // and best-effort (helper degrades to an empty Set on error). Both reads
     // scope to (store, count date), so they refresh together when the
     // Today/Yesterday toggle flips the date. Guard against a stale landing.
-    let cancelled = false;
     fetchSubmittedVendorIds(activeStore.id, countIso).then((ids) => {
       if (!cancelled) setSubmittedVendorIds(ids);
     });
@@ -1025,6 +1046,20 @@ export function EODCount() {
     // Spec 208 (R11) — captured before any await; a store / date / vendor
     // change during the submit bumps the ref and suppresses the prompt.
     const promptToken = promptTokenRef.current;
+    // Spec 209 (design §1b) — stale-landing predicates, read at LANDING time
+    // (never cached across an await). Nested by scope: vendor ⊂ chip set
+    // (store, count date) ⊂ store. The chip set is a value comparison, so a
+    // same-scope round trip still applies (R5); the per-vendor check also
+    // needs 208's token, so an A → B → A round trip counts as a change (§3).
+    const startStoreId = activeStore.id;
+    const startCountIso = countIso;
+    const startVendorId = selectedVendorId;
+    const storeCurrent = () => scopeRef.current.storeId === startStoreId;
+    const chipSetCurrent = () => storeCurrent() && scopeRef.current.countIso === startCountIso;
+    const vendorCurrent = () =>
+      chipSetCurrent() &&
+      scopeRef.current.vendorId === startVendorId &&
+      promptTokenRef.current === promptToken;
     if (items.length === 0) return;
     // Completeness gate — every item for this vendor must be counted (even a
     // typed "0") before submitting. A row is "counted" once EITHER its Cases
@@ -1129,16 +1164,21 @@ export function EODCount() {
         }
         if (mismatched.length > 0) {
           const flagged = new Set(mismatched);
-          setRecountIds((prev) => {
-            const next = new Map(prev);
-            for (const id of flagged) next.set(id, reason);
-            return next;
-          });
-          if (search.trim()) setSearch('');
-          const ordered =
-            viewMode === 'custom' ? applyCountOrder(items, savedIds, (i) => i.id) : items;
-          const target = ordered.find((it) => flagged.has(it.id));
-          setPendingFocusId((target ?? items.find((it) => flagged.has(it.id)))?.id ?? null);
+          // Spec 209 (L1) — the recount flags, search clear and keypad jump
+          // describe the vendor Submit was pressed on; drop them if the user
+          // has moved on. The toast below still reports the outcome.
+          if (vendorCurrent()) {
+            setRecountIds((prev) => {
+              const next = new Map(prev);
+              for (const id of flagged) next.set(id, reason);
+              return next;
+            });
+            if (search.trim()) setSearch('');
+            const ordered =
+              viewMode === 'custom' ? applyCountOrder(items, savedIds, (i) => i.id) : items;
+            const target = ordered.find((it) => flagged.has(it.id));
+            setPendingFocusId((target ?? items.find((it) => flagged.has(it.id)))?.id ?? null);
+          }
           // Round 2 — an honest message when the check couldn't run.
           Toast.show({
             type: 'error',
@@ -1210,32 +1250,42 @@ export function EODCount() {
       const seedOwnFromCopies = () => {
         if (allBorrowed) seedFromExisting({ submission_id: '(local)', submitted_at: '', entries });
       };
+      // Spec 209 (R2) — every landing below runs after an await, so each is
+      // checked against the scope it belongs to: the chip set (L2, L5, L6) by
+      // (store, count date) — it survives a vendor-only switch (R3) — and the
+      // per-vendor state (L3, L4, L7) by (store, count date, vendor).
       const enterLockedAfterWrite = async () => {
-        setSubmittedVendorIds((prev) => new Set(prev).add(selectedVendorId));
-        setExisting({
-          submission_id: '(local)',
-          submitted_at: new Date().toISOString(),
-          entries,
-        });
-        seedOwnFromCopies();
+        if (chipSetCurrent()) setSubmittedVendorIds((prev) => new Set(prev).add(selectedVendorId));
+        if (vendorCurrent()) {
+          setExisting({
+            submission_id: '(local)',
+            submitted_at: new Date().toISOString(),
+            entries,
+          });
+          seedOwnFromCopies();
+        }
         try {
           const fresh = await fetchExistingSubmission(
             activeStore.id,
             dateIso,
             selectedVendorId,
           );
-          if (fresh) setExisting(fresh);
+          if (fresh && vendorCurrent()) setExisting(fresh);
         } catch {
           // keep the synthesized locked state — primary write succeeded
         }
         // Spec 200 (R9, AC-15) — refresh the borrow sources (best-effort).
-        loadBorrowSources(activeStore.id, countIso);
+        // Spec 209 (L5) — skipped once the (store, count date) has changed, so
+        // it can't displace the new scope's own read via the request token.
+        if (chipSetCurrent()) loadBorrowSources(activeStore.id, countIso);
         // Authoritative reconcile of the chip set (picks up OTHER vendors
         // submitted meanwhile). Union so a degraded-to-empty fetch can't wipe
         // the optimistic green.
         const ids = await fetchSubmittedVendorIds(activeStore.id, dateIso);
-        setSubmittedVendorIds((prev) => new Set([...prev, ...ids]));
-        setEditing(false);
+        if (chipSetCurrent()) setSubmittedVendorIds((prev) => new Set([...prev, ...ids]));
+        if (vendorCurrent()) setEditing(false);
+        // Spec 209 (L8) — unguarded: it only re-runs the yesterday-incomplete
+        // read for the current store, which has its own cancel flag.
         // Re-check the yesterday-incomplete nudge (a yesterday submit clears it).
         setSubmitTick((n) => n + 1);
       };
@@ -1280,7 +1330,8 @@ export function EODCount() {
         await enterLockedAfterWrite();
         openNextVendorPrompt('success-replay');
       } else if (outcome.kind === 'forbidden') {
-        setForbidden(true);
+        // Spec 209 (L11) — the store gate's answer: store-scoped.
+        if (storeCurrent()) setForbidden(true);
       } else if (outcome.kind === 'queued') {
         Toast.show({
           type: 'success',
@@ -1293,14 +1344,18 @@ export function EODCount() {
         // durable queue drains + reconciles later. Do NOT clear the inputs —
         // they are the locked/submitted values now (the QueueIndicator remains
         // the authoritative "not yet synced" cue).
-        setSubmittedVendorIds((prev) => new Set(prev).add(selectedVendorId));
-        setExisting({
-          submission_id: '(queued)',
-          submitted_at: new Date().toISOString(),
-          entries,
-        });
-        seedOwnFromCopies();
-        setEditing(false);
+        // Spec 209 (L9, L10) — chip set by (store, count date); the lock and
+        // seeds by (store, count date, vendor).
+        if (chipSetCurrent()) setSubmittedVendorIds((prev) => new Set(prev).add(selectedVendorId));
+        if (vendorCurrent()) {
+          setExisting({
+            submission_id: '(queued)',
+            submitted_at: new Date().toISOString(),
+            entries,
+          });
+          seedOwnFromCopies();
+          setEditing(false);
+        }
         // Spec 208 (R3) — no server reconcile here: the optimistic set decides.
         openNextVendorPrompt('queued');
       } else {
@@ -1723,7 +1778,7 @@ export function EODCount() {
       ) : null}
       {/* Items list */}
       {loading ? (
-        <View style={styles.loadingPane}>
+        <View style={styles.loadingPane} testID="eod-loading-pane">
           <ActivityIndicator size="large" color={c.primary} />
         </View>
       ) : vendors.length === 0 ? (
