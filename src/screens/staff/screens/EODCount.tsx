@@ -404,7 +404,14 @@ export function EODCount() {
   // well the digit pad writes to.
   const [sheetItemId, setSheetItemId] = useState<string | null>(null);
   const [activeField, setActiveField] = useState<'cases' | 'units'>('units');
+  // Spec 210 (R4) — `loading` is the vendor-list share only; only the
+  // vendor-list effect writes it. The item-load effect owns `itemsLoading`.
+  // The pane and the list chrome read `listLoading`, so the list stays in the
+  // loading state until the current run of BOTH effects has settled. Do not
+  // call `setLoading` from the item path.
   const [loading, setLoading] = useState<boolean>(true);
+  const [itemsLoading, setItemsLoading] = useState<boolean>(false);
+  const listLoading = loading || itemsLoading;
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [forbidden, setForbidden] = useState<boolean>(false);
   // Spec 200 (R1/R9) — other vendors' submitted submissions at (store, count
@@ -891,9 +898,15 @@ export function EODCount() {
       setNoNeed({});
       borrowReqRef.current += 1; // drop any in-flight borrow read
       setServerSources([]);
+      // Spec 210 (R5) — this branch supersedes any in-flight run, whose
+      // `finally` no longer lands, so it ends the item share itself.
+      setItemsLoading(false);
       return;
     }
-    setLoading(true);
+    // Spec 210 (R1) — only the latest run lands. A superseded run's response,
+    // rejection or `finally` changes nothing and reports nothing.
+    let cancelled = false;
+    setItemsLoading(true);
     // Spec 200 (R9) — in parallel with, and never blocking, the item load.
     loadBorrowSources(activeStore.id, countIso);
     Promise.all([
@@ -905,6 +918,7 @@ export function EODCount() {
       fetchUpdatedItemIds(activeStore.id),
     ])
       .then(([fetchedItems, nextExisting, updatedIds]) => {
+        if (cancelled) return;
         // Merge the badge flag onto each item (like spec 127's imagePath).
         const nextItems = fetchedItems.map((it) => ({
           ...it,
@@ -919,6 +933,7 @@ export function EODCount() {
         seedFromExisting(nextExisting);
       })
       .catch((err) => {
+        if (cancelled) return;
         notifyBackendError('fetchItemsForVendor', err);
         setItems([]);
         setExisting(null);
@@ -926,7 +941,12 @@ export function EODCount() {
         setUnitCounts({});
         setNoNeed({});
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!cancelled) setItemsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [activeStore, selectedVendorId, countIso, seedFromExisting, loadBorrowSources]);
 
   // ─── Spec 200 (R9 drain gap): re-read when a queued source drains ──
@@ -1651,7 +1671,7 @@ export function EODCount() {
 
       {/* Live "X of N counted" progress for the selected vendor — turns green
           once every item is counted (ties into the count-everything gate). */}
-      {!loading && items.length > 0 ? (
+      {!listLoading && items.length > 0 ? (
         <View style={{ paddingHorizontal: T.spacing.lg, paddingTop: T.spacing.sm }}>
           <Text
             testID="eod-counted-label"
@@ -1681,7 +1701,7 @@ export function EODCount() {
 
       {/* Ingredient-name search — view-only; shown once this vendor's items
           have loaded. */}
-      {!loading && items.length > 0 ? (
+      {!listLoading && items.length > 0 ? (
         <View style={{ paddingHorizontal: T.spacing.lg, paddingTop: T.spacing.sm, flexDirection: 'row', alignItems: 'center', gap: T.spacing.sm }}>
           <View style={{ flex: 1 }}>
             <Input
@@ -1710,7 +1730,7 @@ export function EODCount() {
       {/* Spec 103 — Default ⇄ Custom view toggle + per-vendor reset. Custom
           view flattens the list into the user's saved drag order; default is
           the current vendor-scoped flat list. The order is per-vendor. */}
-      {!loading && items.length > 0 ? (
+      {!listLoading && items.length > 0 ? (
         <View style={{ paddingHorizontal: T.spacing.lg, paddingTop: T.spacing.sm, flexDirection: 'row', alignItems: 'center', gap: T.spacing.sm }}>
           <Pressable
             testID="eod-view-default"
@@ -1777,7 +1797,7 @@ export function EODCount() {
         </View>
       ) : null}
       {/* Items list */}
-      {loading ? (
+      {listLoading ? (
         <View style={styles.loadingPane} testID="eod-loading-pane">
           <ActivityIndicator size="large" color={c.primary} />
         </View>
