@@ -1179,6 +1179,110 @@ export interface CountedReorderItem {
   flags: string[];
 }
 
+// ─── Spec 212 — weekly count summary (P1) ────────────────────────────────
+// camelCase mirrors of the `report_weekly_count_summary` and
+// `report_weekly_count_lowstock` envelopes
+// (supabase/migrations/20261201120000_weekly_count_summary.sql), mapped in
+// `db.fetchWeeklyCountSummary` / `db.fetchWeeklyCountLowStock`.
+
+/** One weekly count in the summary chain / picker. `localDate` is the
+ *  server's America/New_York YYYY-MM-DD (the window math's date), so picker
+ *  labels match the window whatever the browser's time zone. */
+export interface WeeklyCountRef {
+  id: string;
+  countedAt: string;
+  localDate: string;
+}
+
+/** The comparison window: previous count's date (exclusive) → this count's
+ *  date (inclusive). `days` is always >= 1. */
+export interface WeeklyCountWindow {
+  startExclusive: string;
+  endInclusive: string;
+  days: number;
+}
+
+/** One item of THIS count, aggregated per item (counted units). */
+export interface WeeklyCountSummaryEntry {
+  itemId: string;
+  /** Catalog name; null when the item no longer resolves. */
+  itemName: string | null;
+  qty: number;
+  cases: number | null;
+  each: number | null;
+  /**
+   * The item's qty in the PREVIOUS weekly count. `null` means "not counted
+   * last week", which is NOT the same as 0. Never `?? 0` this (spec 151 R-10
+   * hazard): a zero would silently drag the item into the both-counted
+   * comparison.
+   */
+  prevQty: number | null;
+  /** Leading chain counts (>= 1, this count included) with the same qty. */
+  unchangedStreak: number;
+}
+
+/** An item in the previous count but not in this one (OQ-4 note). */
+export interface WeeklyCountPreviousOnlyEntry {
+  itemId: string;
+  itemName: string | null;
+  qty: number;
+}
+
+export interface WeeklyCountSummaryPayload {
+  storeId: string;
+  /** Picker list, newest first (server limit 104). */
+  weeklyCounts: WeeklyCountRef[];
+  /** `null` ⇔ the store has no weekly counts (empty envelope, not an error). */
+  count: WeeklyCountRef | null;
+  /** `null` ⇔ this is the store's first weekly count. */
+  previous: WeeklyCountRef | null;
+  window: WeeklyCountWindow | null;
+  /** Rows in the count's chain, this count included (0 when no count). */
+  chainDepth: number;
+  entries: WeeklyCountSummaryEntry[];
+  previousOnly: WeeklyCountPreviousOnlyEntry[];
+}
+
+/** One counted item (with >= 1 vendor link) from the low-stock sibling RPC,
+ *  evaluated on THIS count's on-hand as of the count's local date. */
+export interface WeeklyCountLowStockRow {
+  itemId: string;
+  itemName: string;
+  unit: string;
+  onHand: number;
+  /** RPC par (`inventory_items.par_level` at query time). Picks the spec 105
+   *  suggestion fetch set in `loadWeeklySummary` (spec 212 SF-1); the panels'
+   *  display classification still uses today's `inventory` par. */
+  parLevel: number;
+  nextDeliveryDate: string | null;   // YYYY-MM-DD
+  daysUntil: number | null;
+  usagePerDay: number;
+  projectedOnHand: number;
+  lowStock: boolean;
+  nextVendorId: string | null;
+  nextVendorName: string | null;
+  scheduleKnown: boolean;
+}
+
+/**
+ * Spec 212 D-9 — the `weeklySummary` slice (P1 fields). Derived dollars and
+ * classifications are NOT stored here; components compute them with the pure
+ * helpers in `weeklySummaryMath.ts` against today's `inventory`.
+ */
+export interface WeeklySummaryState {
+  /** Store the payload describes; consumers compare against the active store. */
+  storeId: string | null;
+  /** Resolved count id (the latest one when the load asked for "latest"). */
+  countId: string | null;
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  base: WeeklyCountSummaryPayload | null;
+  /** `null` = not loaded yet / failed (see `panelErrors.lowStock`). */
+  lowStock: WeeklyCountLowStockRow[] | null;
+  /** Spec 105 suggestion per urgent item; `null` = not loaded / failed. */
+  suggestions: Record<string, CountedReorderItem> | null;
+  panelErrors: { lowStock?: true };
+}
+
 /**
  * Spec 151 — "last time" context for the ordering surfaces, returned by the
  * `report_last_order_context(uuid, uuid[], date)` RPC and mapped in

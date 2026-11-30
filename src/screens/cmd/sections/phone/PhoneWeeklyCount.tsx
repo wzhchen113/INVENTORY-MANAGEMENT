@@ -73,6 +73,9 @@ export interface PhoneWeeklyModel {
   onExportPdf: () => void;
   exportLocale: Locale;
   setExportLocale: (l: Locale) => void;
+  /** Spec 212 — open the weekly count summary (phone tier has no tab strip).
+   *  Optional: the chip renders only when provided. */
+  onOpenSummary?: () => void;
 }
 
 // ── Flat virtualization rows ──────────────────────────────────────────
@@ -211,6 +214,13 @@ export default function PhoneWeeklyCount({ model }: { model: PhoneWeeklyModel })
         label={`◎ ${langLabel} ▾`}
         onPress={() => model.setExportLocale(nextExportLocale(model.exportLocale))}
       />
+      {model.onOpenSummary ? (
+        <ExportChip
+          testID="weekly-open-summary"
+          label={T('section.inventoryCount.summary.openSummary')}
+          onPress={model.onOpenSummary}
+        />
+      ) : null}
     </View>
   );
 

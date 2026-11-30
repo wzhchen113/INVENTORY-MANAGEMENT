@@ -11,6 +11,7 @@ import {
   LastOrderContext,
   LocalizedNames, RecipeCategory, IngredientCategory,
   WeeklyCountStatus, ItemVendorLink, AdminNotification,
+  WeeklySummaryState,
 } from '../types';
 import type { PoLine, OrderApproval, OrderApprovalLine, InstacartAdvisory } from '../lib/db';
 // Spec 149 — the ORDER CHANNEL union (pure util; the R-3 precedence resolver
@@ -275,6 +276,26 @@ let latestForegroundReorderGen = 0;
  * `recordingKeys` / `reorderRequestGen` posture).
  */
 let loadFromSupabaseGen = 0;
+
+/**
+ * Spec 212 D-9 — generation counter for `loadWeeklySummary`. Bumped by every
+ * load, by `clearWeeklySummary`, and by `logout` / `handleSessionLost` (the
+ * sign-out resets of the slice); a load whose captured value no longer
+ * matches after an await drops its result (equality-only, same posture as
+ * `reorderRequestGen`).
+ */
+let weeklySummaryGen = 0;
+
+/** Spec 212 — the idle `weeklySummary` slice (cold boot, sign-out, clear). */
+const WEEKLY_SUMMARY_IDLE: WeeklySummaryState = {
+  storeId: null,
+  countId: null,
+  status: 'idle',
+  base: null,
+  lowStock: null,
+  suggestions: null,
+  panelErrors: {},
+};
 
 /**
  * Spec 175 — the same-store-reload tail of `loadFromSupabase`: re-fetch the
@@ -912,6 +933,32 @@ interface StoreActions {
    *  errors leave the previous slice in place. */
   loadWeeklyCountStatus: (asOfDate: string) => Promise<void>;
 
+  /**
+   * Spec 212 D-9 — the weekly count summary tab's payload (P1). Holds only
+   * server rows; dollars and classifications are derived in the component
+   * with the pure `weeklySummaryMath` helpers against today's `inventory`.
+   * `storeId` / `countId` tag what the payload describes, so a consumer never
+   * renders one store's (or one count's) rows under another.
+   */
+  weeklySummary: WeeklySummaryState;
+  /**
+   * Spec 212 D-9 — load the summary for one store. `countId` null/omitted =
+   * the store's latest weekly count (the base RPC resolves it). Order: base →
+   * low-stock → (only when the urgent set is non-empty) the spec 105 reorder
+   * suggestions as of the count's local date. Read-only.
+   *
+   * Stale-landing guard (spec 176 / 209-211 discipline): every load takes a
+   * module-level generation; after each await the result is dropped if a
+   * newer load or a `clearWeeklySummary` has run. A base failure sets
+   * `status: 'error'` + one `notifyBackendError`; a low-stock failure sets
+   * `panelErrors.lowStock` + one `notifyBackendError`; a suggestion failure
+   * is silent (spec 105 posture). "All stores" / no store is a no-op.
+   */
+  loadWeeklySummary: (storeId: string, countId?: string | null) => Promise<void>;
+  /** Spec 212 — back to the idle slice (store switch); also voids any
+   *  in-flight load. */
+  clearWeeklySummary: () => void;
+
   // Spec 110 — store-shared named weekly-count layouts. Thin I/O wrappers
   // over the db.ts helpers (§6). The layout LIST + selection are section-local
   // React state in InventoryCountSection (design §8, mirroring spec-103's
@@ -1376,6 +1423,9 @@ const SIGNED_OUT_DATA_RESET = {
   lastCountedLoaded: false,
   weeklyCountStatus: [],
   weeklyCountStatusLoading: false,
+  // Spec 212 — the summary is per-store session data; a signed-out store
+  // must not keep the previous user's counts or dollar figures.
+  weeklySummary: WEEKLY_SUMMARY_IDLE,
   notifications: [],
   submissionNotifications: [],
   submissionUnreadCount: 0,
@@ -1423,6 +1473,7 @@ export const useStore = create<FullStore>((set, get) => ({
   stores: [],
   weeklyCountStatus: [],
   weeklyCountStatusLoading: false,
+  weeklySummary: WEEKLY_SUMMARY_IDLE,
   users: USERS,
   inventory: INVENTORY,
   recipes: RECIPES,
@@ -1673,6 +1724,9 @@ export const useStore = create<FullStore>((set, get) => ({
     // shared reset also drops the loaded rows so the next sign-in on a shared
     // terminal can't render this user's data under the next user's name
     // (security-auditor Medium).
+    // Spec 212 fix round (G-1) — void any `loadWeeklySummary` still in flight,
+    // so it can't land the previous user's counts after the reset below.
+    weeklySummaryGen += 1;
     set({ ...SIGNED_OUT_DATA_RESET, sessionLost: false });
     // Spec 152 — tell the auth watcher this null-session event is the user's
     // own doing, so it doesn't report a deliberate sign-out as "session
@@ -1713,6 +1767,9 @@ export const useStore = create<FullStore>((set, get) => ({
     // comment below says exactly why that matters: the "loss" may really be a
     // SWITCH to a different user.
     persistSessionStoreLocal(null, null);
+    // Spec 212 fix round (G-1) — same as `logout`: an in-flight
+    // `loadWeeklySummary` must not repopulate the reset slice.
+    weeklySummaryGen += 1;
     set({
       // Drop the loaded rows too (security-auditor Medium): this is the second
       // entrance to the signed-out state, and the next sign-in must never
@@ -3847,6 +3904,138 @@ export const useStore = create<FullStore>((set, get) => ({
     } finally {
       set({ weeklyCountStatusLoading: false });
     }
+  },
+
+  // Spec 212 D-9 — weekly count summary (P1). Pure reads; nothing to revert.
+  loadWeeklySummary: async (storeId, countId) => {
+    if (!storeId || storeId === '__all__') return;
+    const gen = ++weeklySummaryGen;
+    const isStale = () => gen !== weeklySummaryGen;
+    const requested = countId ?? null;
+
+    // A refresh of the SAME view (same store, and either the same count or
+    // "latest") keeps the rows on screen while it reloads; any other view
+    // starts empty so one count's rows never render under another's header.
+    const prev = get().weeklySummary;
+    const sameView =
+      prev.storeId === storeId &&
+      prev.base != null &&
+      (requested == null || requested === prev.countId);
+    set({
+      weeklySummary: sameView
+        ? { ...prev, status: 'loading' }
+        : {
+            ...WEEKLY_SUMMARY_IDLE,
+            storeId,
+            countId: requested,
+            status: 'loading',
+          },
+    });
+
+    // (1) base — resolves the count id when none was given.
+    let base: Awaited<ReturnType<typeof db.fetchWeeklyCountSummary>>;
+    try {
+      base = await db.fetchWeeklyCountSummary(storeId, requested);
+    } catch (e: any) {
+      if (isStale()) return;
+      set({
+        weeklySummary: {
+          ...WEEKLY_SUMMARY_IDLE,
+          storeId,
+          countId: requested,
+          status: 'error',
+        },
+      });
+      notifyBackendError('Load weekly summary', e);
+      return;
+    }
+    if (isStale()) return;
+
+    const count = base.count;
+    if (!count) {
+      // No weekly counts yet: the empty envelope, not an error.
+      set({
+        weeklySummary: {
+          ...WEEKLY_SUMMARY_IDLE,
+          storeId,
+          countId: null,
+          status: 'ready',
+          base,
+          lowStock: [],
+          suggestions: {},
+        },
+      });
+      return;
+    }
+
+    // Keep the previous low-stock/suggestions only when they describe the
+    // same resolved count (a same-view refresh); otherwise they're unloaded.
+    const cur = get().weeklySummary;
+    const keepPanels = cur.countId === count.id && cur.lowStock != null;
+    set({
+      weeklySummary: {
+        storeId,
+        countId: count.id,
+        status: 'ready',
+        base,
+        lowStock: keepPanels ? cur.lowStock : null,
+        suggestions: keepPanels ? cur.suggestions : null,
+        panelErrors: {},
+      },
+    });
+
+    // (2) low-stock on the counted on-hand.
+    let lowStock: Awaited<ReturnType<typeof db.fetchWeeklyCountLowStock>>;
+    try {
+      lowStock = await db.fetchWeeklyCountLowStock(storeId, count.id);
+    } catch (e: any) {
+      if (isStale()) return;
+      set({
+        weeklySummary: {
+          ...get().weeklySummary,
+          lowStock: null,
+          suggestions: null,
+          panelErrors: { ...get().weeklySummary.panelErrors, lowStock: true },
+        },
+      });
+      notifyBackendError('Load urgent restock', e);
+      return;
+    }
+    if (isStale()) return;
+    set({ weeklySummary: { ...get().weeklySummary, lowStock } });
+
+    // (3) spec 105 suggestions for the urgent set, as of the COUNT's date.
+    // Spec 212 fix round (architect SF-1) — the fetch set comes from the RPC's
+    // OWN rows (its `par_level` is `inventory_items.par_level` read at query
+    // time), never from the client `inventory` slice: that slice may not have
+    // loaded for this store yet (store switch, cold boot), and an empty pick
+    // here would record "nothing to suggest" until the next reload. Display
+    // classification stays on the `inventory` slice in the component; a par
+    // edit landing between the two can disagree by one row ("—") until the
+    // next load, which is accepted.
+    const onHand: Record<string, number> = {};
+    for (const r of lowStock) {
+      if (r.lowStock && r.parLevel > 0 && r.onHand < r.parLevel) onHand[r.itemId] = r.onHand;
+    }
+    if (Object.keys(onHand).length === 0) {
+      set({ weeklySummary: { ...get().weeklySummary, suggestions: {} } });
+      return;
+    }
+    try {
+      const suggestions = await db.fetchReorderForCountedOnHand(storeId, onHand, count.localDate);
+      if (isStale()) return;
+      set({ weeklySummary: { ...get().weeklySummary, suggestions } });
+    } catch (e: any) {
+      // Silent degrade (spec 105): urgent rows still render, with "—".
+      console.warn('[Supabase] loadWeeklySummary suggestions:', e?.message || e);
+      if (isStale()) return;
+      set({ weeklySummary: { ...get().weeklySummary, suggestions: null } });
+    }
+  },
+
+  clearWeeklySummary: () => {
+    weeklySummaryGen += 1;
+    set({ weeklySummary: WEEKLY_SUMMARY_IDLE });
   },
 
   // Users

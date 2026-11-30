@@ -56,6 +56,8 @@ import {
   InventoryCount, InventoryCountKind, InventoryCountSummary,
   ReorderPayload, ReorderVendor, ReorderItem, OnHandSource,
   CountedReorderItem,
+  WeeklyCountRef, WeeklyCountWindow, WeeklyCountSummaryEntry,
+  WeeklyCountPreviousOnlyEntry, WeeklyCountSummaryPayload, WeeklyCountLowStockRow,
   LastOrderContext, LastOrderContextVendor, LastOrderContextItem,
   LastOrderConfidence, LastOrderSource,
   MenuCapacityRow, OrderSchedule, OrderSubmission,
@@ -4972,6 +4974,144 @@ function mapCountedReorderItem(it: any): CountedReorderItem {
     nextDeliveryDate: String(it?.next_delivery_date ?? ''),
     scheduleKnown: Boolean(it?.schedule_known ?? false),
     flags: Array.isArray(it?.flags) ? it.flags.map((f: any) => String(f)) : [],
+  };
+}
+
+// ─── WEEKLY COUNT SUMMARY (Spec 212) ───────────────────────────────────
+/**
+ * Spec 212 D-8 — the P1 read for the weekly count summary tab. Calls
+ * `report_weekly_count_summary(p_store_id, p_count_id)` (migration
+ * 20261201120000). `countId` null/omitted means "the store's latest weekly
+ * count"; a store with no weekly counts returns the EMPTY envelope
+ * (`count: null`), not an error.
+ *
+ * The server resolves WHICH rows are compared (previous count, window,
+ * per-item aggregation, unchanged streak). Dollars and classifications are
+ * computed client-side by `weeklySummaryMath.ts` at today's cost (OQ-3 A).
+ *
+ * THROWS on error (42501 store not visible, 22023 not a weekly count of that
+ * store). An empty result would be a false statement here, the same posture as
+ * `fetchItemsLastCounted`.
+ */
+export async function fetchWeeklyCountSummary(
+  storeId: string,
+  countId?: string | null,
+): Promise<WeeklyCountSummaryPayload> {
+  return useInflight.getState().track(async (signal) => {
+    const { data, error } = await supabase
+      .rpc('report_weekly_count_summary', {
+        p_store_id: storeId,
+        p_count_id: countId ?? null,
+      })
+      .abortSignal(signal);
+
+    if (error) throw error;
+    return mapWeeklyCountSummary(data, storeId);
+  }, { kind: 'read', label: 'fetchWeeklyCountSummary' });
+}
+
+/**
+ * Spec 212 D-3 — urgent-restock inputs for ONE weekly count: the
+ * `report_weekly_count_lowstock(p_store_id, p_count_id)` sibling of
+ * `report_weekly_lowstock`, fed THIS count's on-hand as of the count's local
+ * date. One row per counted store item with >= 1 vendor link. The urgent
+ * rule itself (par test) is applied client-side (`classifyUrgent`).
+ *
+ * THROWS on error (same codes as `fetchWeeklyCountSummary`).
+ */
+export async function fetchWeeklyCountLowStock(
+  storeId: string,
+  countId: string,
+): Promise<WeeklyCountLowStockRow[]> {
+  return useInflight.getState().track(async (signal) => {
+    const { data, error } = await supabase
+      .rpc('report_weekly_count_lowstock', {
+        p_store_id: storeId,
+        p_count_id: countId,
+      })
+      .abortSignal(signal);
+
+    if (error) throw error;
+    const envelope = (data || {}) as any;
+    const items: any[] = Array.isArray(envelope.items) ? envelope.items : [];
+    return items.map(mapWeeklyLowStockRow).filter((r) => r.itemId !== '');
+  }, { kind: 'read', label: 'fetchWeeklyCountLowStock' });
+}
+
+function mapWeeklyCountRef(r: any): WeeklyCountRef | null {
+  if (!r || !r.id) return null;
+  return {
+    id: String(r.id),
+    countedAt: String(r.counted_at ?? ''),
+    localDate: String(r.local_date ?? ''),
+  };
+}
+
+function mapWeeklyCountWindow(w: any): WeeklyCountWindow | null {
+  if (!w) return null;
+  return {
+    startExclusive: String(w.start_exclusive ?? ''),
+    endInclusive: String(w.end_inclusive ?? ''),
+    days: Number(w.days ?? 0),
+  };
+}
+
+// Nullable numeric: JSON null stays null (never coerced to 0).
+function numOrNull(v: any): number | null {
+  return v == null ? null : Number(v);
+}
+
+function mapWeeklyCountSummary(data: any, storeId: string): WeeklyCountSummaryPayload {
+  const env = (data || {}) as any;
+  const refs: any[] = Array.isArray(env.weekly_counts) ? env.weekly_counts : [];
+  const entries: any[] = Array.isArray(env.entries) ? env.entries : [];
+  const prevOnly: any[] = Array.isArray(env.previous_only) ? env.previous_only : [];
+  return {
+    storeId: String(env.store_id ?? storeId),
+    weeklyCounts: refs
+      .map(mapWeeklyCountRef)
+      .filter((r): r is WeeklyCountRef => r !== null),
+    count: mapWeeklyCountRef(env.count),
+    previous: mapWeeklyCountRef(env.previous),
+    window: mapWeeklyCountWindow(env.window),
+    chainDepth: Number(env.chain_depth ?? 0),
+    entries: entries
+      .map((e): WeeklyCountSummaryEntry => ({
+        itemId: String(e?.item_id ?? ''),
+        itemName: e?.item_name == null ? null : String(e.item_name),
+        qty: Number(e?.qty ?? 0),
+        cases: numOrNull(e?.cases),
+        each: numOrNull(e?.each),
+        // ⚠ NEVER `?? 0` (spec 212 D-8): null = "not counted last week".
+        prevQty: numOrNull(e?.prev_qty),
+        unchangedStreak: Number(e?.unchanged_streak ?? 1),
+      }))
+      .filter((e) => e.itemId !== ''),
+    previousOnly: prevOnly
+      .map((e): WeeklyCountPreviousOnlyEntry => ({
+        itemId: String(e?.item_id ?? ''),
+        itemName: e?.item_name == null ? null : String(e.item_name),
+        qty: Number(e?.qty ?? 0),
+      }))
+      .filter((e) => e.itemId !== ''),
+  };
+}
+
+function mapWeeklyLowStockRow(r: any): WeeklyCountLowStockRow {
+  return {
+    itemId: String(r?.item_id ?? ''),
+    itemName: String(r?.item_name ?? ''),
+    unit: String(r?.unit ?? ''),
+    onHand: Number(r?.on_hand ?? 0),
+    parLevel: Number(r?.par_level ?? 0),
+    nextDeliveryDate: r?.next_delivery_date ? String(r.next_delivery_date) : null,
+    daysUntil: numOrNull(r?.days_until),
+    usagePerDay: Number(r?.usage_per_day ?? 0),
+    projectedOnHand: Number(r?.projected_on_hand ?? 0),
+    lowStock: r?.low_stock === true,
+    nextVendorId: r?.next_vendor_id ? String(r.next_vendor_id) : null,
+    nextVendorName: r?.next_vendor_name ? String(r.next_vendor_name) : null,
+    scheduleKnown: r?.schedule_known === true,
   };
 }
 

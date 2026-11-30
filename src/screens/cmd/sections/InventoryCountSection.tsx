@@ -7,6 +7,8 @@ import { useCmdColors, CmdRadius } from '../../../theme/colors';
 import { sans, mono, Type } from '../../../theme/typography';
 import { useIsPhone } from '../../../theme/breakpoints';
 import PhoneWeeklyCount from './phone/PhoneWeeklyCount';
+// Spec 212 — the summary.tsx tab body (one component, web + native).
+import WeeklyCountSummary from './weeklySummary/WeeklyCountSummary';
 import { useStore } from '../../../store/useStore';
 import {
   fetchRecentInventoryCounts,
@@ -178,6 +180,14 @@ export default function InventoryCountSection() {
   const [tabId, setTabId] = React.useState('count.tsx');
   const [view, setView] = React.useState<'list' | 'detail'>('list');
   const [selectedCountId, setSelectedCountId] = React.useState<string | null>(null);
+  // Spec 212 — the summary tab's picked weekly count, tagged with the store it
+  // belongs to (countId null = "latest"). Tagging (rather than resetting in an
+  // effect) means a store switch falls back to "latest" in the SAME render, so
+  // the summary never asks the new store for the old store's count (22023).
+  const [summarySel, setSummarySel] = React.useState<{ storeId: string; countId: string | null } | null>(null);
+  // Spec 212 — phone tier only: the summary replaces the count worksheet
+  // (the phone tier has no tab strip; spec 144's worksheet owns the screen).
+  const [phoneSummaryOpen, setPhoneSummaryOpen] = React.useState(false);
 
   // Form state — mirrors EOD's case/each/notes shape so the dual-input
   // rendering can reuse the same `hasCase` logic.
@@ -272,6 +282,26 @@ export default function InventoryCountSection() {
 
   const storeId = currentStore?.id;
   const isAllOrEmpty = !storeId || storeId === '__all__';
+  const summaryCountId =
+    summarySel && summarySel.storeId === storeId ? summarySel.countId : null;
+  const onSelectSummaryCount = React.useCallback(
+    (countId: string | null) => {
+      if (!storeId) return;
+      setSummarySel({ storeId, countId });
+    },
+    [storeId],
+  );
+  // Spec 212 — history detail → summary of that weekly count (AC-A1).
+  const openSummaryFor = React.useCallback(
+    (countId: string) => {
+      if (!storeId) return;
+      setSummarySel({ storeId, countId });
+      setTabId('summary.tsx');
+      setView('list');
+      setSelectedCountId(null);
+    },
+    [storeId],
+  );
 
   // Per-store items, alphabetized inside each category. Same shape as
   // EODCountSection's `storeInventory` / `grouped` derivations.
@@ -1329,6 +1359,39 @@ export default function InventoryCountSection() {
   // no-store guard so the phone component owns its own no-store empty state.
   // The desktop/tablet return subtree below is byte-unchanged (AC-REG).
   if (isPhone) {
+    // Spec 212 (AC-A6) — the same summary component, stacked, behind a
+    // worksheet chip; a back chip returns to the count.
+    if (phoneSummaryOpen) {
+      return (
+        <View style={{ flex: 1, backgroundColor: C.bg, minWidth: 0 }}>
+          <View style={{ flexDirection: 'row', paddingHorizontal: 14, paddingTop: 10 }}>
+            <TouchableOpacity
+              testID="weekly-summary-back"
+              onPress={() => setPhoneSummaryOpen(false)}
+              accessibilityRole="button"
+              accessibilityLabel={T('section.inventoryCount.summary.backToCount')}
+              style={{
+                paddingVertical: 6,
+                paddingHorizontal: 10,
+                borderWidth: 1,
+                borderColor: C.borderStrong,
+                borderRadius: CmdRadius.sm,
+              }}
+            >
+              <Text style={{ fontFamily: mono(600), fontSize: 11, color: C.fg2 }}>
+                {T('section.inventoryCount.summary.backToCount')}
+              </Text>
+            </TouchableOpacity>
+          </View>
+          <WeeklyCountSummary
+            storeId={storeId}
+            selectedCountId={summaryCountId}
+            onSelectCount={onSelectSummaryCount}
+            refreshTick={refreshTick}
+          />
+        </View>
+      );
+    }
     return (
       <PhoneWeeklyCount
         model={{
@@ -1352,6 +1415,7 @@ export default function InventoryCountSection() {
           onExportPdf,
           exportLocale,
           setExportLocale,
+          onOpenSummary: () => setPhoneSummaryOpen(true),
         }}
       />
     );
@@ -1361,7 +1425,9 @@ export default function InventoryCountSection() {
   // Spec 098: the weekly.tsx tab is all-stores, so it stays reachable even
   // when no single store is selected — only the count/history bodies need
   // an active store. Keep the TabStrip mounted; gate the per-store bodies.
-  if (isAllOrEmpty && tabId !== 'weekly.tsx') {
+  // Spec 212: summary.tsx renders its own "select a store" prompt (AC-A2), so
+  // it is exempt from this generic block too.
+  if (isAllOrEmpty && tabId !== 'weekly.tsx' && tabId !== 'summary.tsx') {
     return (
       <View style={{ flex: 1, backgroundColor: C.bg, minWidth: 0 }}>
         <TabStrip
@@ -1369,6 +1435,7 @@ export default function InventoryCountSection() {
             { id: 'count.tsx',   label: 'count.tsx' },
             { id: 'history.tsx', label: 'history.tsx' },
             { id: 'weekly.tsx',  label: 'weekly.tsx' },
+            { id: 'summary.tsx', label: 'summary.tsx' },
           ]}
           activeId={tabId}
           onChange={(id) => {
@@ -1395,6 +1462,7 @@ export default function InventoryCountSection() {
           { id: 'count.tsx',   label: 'count.tsx' },
           { id: 'history.tsx', label: 'history.tsx' },
           { id: 'weekly.tsx',  label: 'weekly.tsx' },
+          { id: 'summary.tsx', label: 'summary.tsx' },
         ]}
         activeId={tabId}
         onChange={(id) => {
@@ -1463,7 +1531,14 @@ export default function InventoryCountSection() {
         }
       />
 
-      {tabId === 'weekly.tsx' ? (
+      {tabId === 'summary.tsx' ? (
+        <WeeklyCountSummary
+          storeId={storeId}
+          selectedCountId={summaryCountId}
+          onSelectCount={onSelectSummaryCount}
+          refreshTick={refreshTick}
+        />
+      ) : tabId === 'weekly.tsx' ? (
         <WeeklyTab
           stores={stores}
           status={weeklyCountStatus}
@@ -1479,6 +1554,7 @@ export default function InventoryCountSection() {
             loading={detailLoading}
             inventoryById={inventoryById}
             reorderByItem={reorderByItem}
+            onOpenSummary={openSummaryFor}
             onBack={() => {
               setView('list');
               setSelectedCountId(null);
@@ -2273,6 +2349,7 @@ function DetailFrame({
   loading,
   inventoryById,
   reorderByItem,
+  onOpenSummary,
   onBack,
 }: {
   countId: string;
@@ -2282,6 +2359,8 @@ function DetailFrame({
   // join source, OQ-1) + the companion reorder suggestion keyed by item id.
   inventoryById: ReadonlyMap<string, ParInventoryRow>;
   reorderByItem: Record<string, CountedReorderItem>;
+  /** Spec 212 — open the summary tab on this weekly count. */
+  onOpenSummary: (countId: string) => void;
   onBack: () => void;
 }) {
   const C = useCmdColors();
@@ -2307,6 +2386,20 @@ function DetailFrame({
         <Text style={{ fontFamily: mono(400), fontSize: 10.5, color: C.fg3 }}>
           inventory_count · {countId.slice(0, 8)}
         </Text>
+        {/* Spec 212 (AC-A1) — weekly counts link to their summary. */}
+        {detail && detail.kind === 'weekly' ? (
+          <TouchableOpacity
+            testID="inv-detail-view-summary"
+            onPress={() => onOpenSummary(detail.id)}
+            accessibilityRole="button"
+            accessibilityLabel={T('section.inventoryCount.summary.viewSummary')}
+            style={{ marginLeft: 'auto', paddingVertical: 4, paddingHorizontal: 10 }}
+          >
+            <Text style={{ fontFamily: mono(700), fontSize: 10.5, color: C.accent }}>
+              {T('section.inventoryCount.summary.viewSummary')}
+            </Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
       {loading || !detail ? (
         <Text style={{ fontFamily: mono(400), fontSize: 11, color: C.fg3, padding: 32, textAlign: 'center' }}>
