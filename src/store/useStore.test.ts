@@ -432,6 +432,33 @@ describe('getIngredientLineCost — per-each basis (spec 104)', () => {
     expect(cost).toBeCloseTo(50.0, 6);
   });
 
+  it('branch 2c (sub-unit unreachable, converts to counted unit) bridges × subUnitSize (spec 213)', () => {
+    // Item counted in lbs, sub-unit 'each' (8 pieces per lb). casePrice 40,
+    // caseQty 5 → per-each = 40/(5×8) = 1.0; per lb = 8.0. Recipe "8 oz" can't
+    // convert to 'each', so it converts to lbs: 8 oz = 0.5 lb → 0.5 × 8.0 = 4.0.
+    // Before spec 213 this priced 0.5 lb at the per-each cost: 0.5.
+    useStore.setState({
+      inventory: [makeItem({ catalogId: 'cat-lb-each', unit: 'lbs', subUnitUnit: 'each', subUnitSize: 8, costPerUnit: 1.0 })],
+    });
+    const cost = useStore.getState().getIngredientLineCost({
+      itemId: 'cat-lb-each', itemName: 'Pieces by the pound', unit: 'oz', quantity: 8,
+    } as any);
+    expect(cost).toBeCloseTo(4.0, 6);
+  });
+
+  it('branch 2b (no sub-unit, converts to counted unit) bridges × subUnitSize (spec 213)', () => {
+    // Item counted in lbs, no sub-unit label, subUnitSize 4. casePrice 20,
+    // caseQty 1 → per-each = 20/4 = 5.0; per lb = 20.0. Recipe "16 oz" = 1 lb
+    // → 20.0. With subUnitSize 1 this branch is unchanged (bridge is × 1).
+    useStore.setState({
+      inventory: [makeItem({ catalogId: 'cat-lb-nosub', unit: 'lbs', subUnitUnit: '', subUnitSize: 4, costPerUnit: 5.0 })],
+    });
+    const cost = useStore.getState().getIngredientLineCost({
+      itemId: 'cat-lb-nosub', itemName: 'Anonymous pieces', unit: 'oz', quantity: 16,
+    } as any);
+    expect(cost).toBeCloseTo(20.0, 6);
+  });
+
   it('returns 0 when the recipe item resolves to no inventory row', () => {
     useStore.setState({ inventory: [] });
     const cost = useStore.getState().getIngredientLineCost({

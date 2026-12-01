@@ -1221,15 +1221,13 @@ mirrors the branches of `getIngredientLineCost` (`useStore.ts:5293-5333`):
   1. `catalogId` + store;
   2. `id`;
   3. name + store.
-- **Parity jest test (the drift guard).** For branches B1, B2a, B2b (with
-  `subUnitSize = 1`) and B3:
+- **Parity jest test (the drift guard).** For branches B1, B2a, B2b, B2c and B3:
   `resolveCountedQty × costPerUnit × subUnitSize === getIngredientLineCost(ing)`,
   within float tolerance.
-- **B2c divergence (pre-existing bug, not fixed here; file a follow-up).**
-  In branch B2c, `getIngredientLineCost` prices the counted quantity at the
-  per-each cost without `× subUnitSize`, so it under-costs by `subUnitSize`.
-  The quantity resolver is correct. The parity test lists B2c as a known,
-  documented exception.
+- **B2c (and B2b with `subUnitSize > 1`) fixed by spec 213 (2026-12-01).**
+  `getIngredientLineCost` used to price the counted quantity in these branches
+  at the per-each cost without `× subUnitSize`. It now bridges, so no parity
+  exception is needed. See [specs/213-recipe-line-cost-counted-unit-bridge.md](213-recipe-line-cost-counted-unit-bridge.md).
 
 **Per-portion flattening** of a menu recipe `r` (from `recipes` in the store):
 - **Raw lines:** each line's `resolveCountedQty` is credited to the item.
@@ -1489,8 +1487,8 @@ jest:
   - days on hand ≤ 0 → null.
 - `theoreticalUsage.test.ts`:
   - each resolver branch;
-  - the **parity test** against `getIngredientLineCost`, with B2c as the
-    listed exception;
+  - the **parity test** against `getIngredientLineCost` across every branch
+    (B2c is fixed by spec 213, so it has no exception);
   - prep `yield_quantity ≠ 1` and recipe unit ≠ counted unit (AC-P3-2);
   - unconvertible → can't-compare with the recipe name;
   - waste in another unit (AC-P3-3);

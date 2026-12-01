@@ -5499,12 +5499,15 @@ export const useStore = create<FullStore>((set, get) => ({
     // directly at the per-each cost — NO second divide into counted units. Per
     // (★) `costPerUnit(each) × qtyInSubUnit` equals the old
     // `costPerUnit_old × (qtyInSubUnit / subUnitSize)`, so the dollar is unchanged.
-    let factor = getConversionFactor(ing.unit, item.subUnitUnit || item.unit);
-    if (factor === null && item.subUnitUnit) factor = getConversionFactor(ing.unit, item.unit);
-    if (factor !== null) {
-      const qtyInSubUnit = ing.quantity * factor;
-      return item.costPerUnit * qtyInSubUnit;
-    }
+    const toSubUnit = item.subUnitUnit ? getConversionFactor(ing.unit, item.subUnitUnit) : null;
+    if (toSubUnit !== null) return item.costPerUnit * ing.quantity * toSubUnit;
+    // Standard conversion into the COUNTED unit (no sub-unit, or the recipe unit
+    // can't reach it — e.g. an item counted in lbs with an 'each' sub-unit,
+    // used in a recipe in oz). The quantity is now in counted units, so it
+    // needs the same `× subUnitSize` bridge as the short-circuit above
+    // (spec 213; before it, this path under-costed by subUnitSize).
+    const toCounted = getConversionFactor(ing.unit, item.unit);
+    if (toCounted !== null) return item.costPerUnit * ing.quantity * toCounted * subUnitSize;
     // Fallback: ingredient_conversions for abstract units (e.g. 1 each = 400g).
     // Conversions live at brand level now (keyed by catalog id).
     // `conversionFactor` is sub-units-per-abstract-unit; `costPerUnit` is
