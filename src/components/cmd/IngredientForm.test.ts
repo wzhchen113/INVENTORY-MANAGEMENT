@@ -678,3 +678,29 @@ describe('spec 115 W-4 — vendorSku stub removed from the form values', () => {
     expect(Array.isArray(v.vendors)).toBe(true);
   });
 });
+
+// Par readback in cases — cases = par ÷ units per case.
+describe('parInCases', () => {
+  const { parInCases } = require('./IngredientForm');
+  it('divides par by the case size', () => {
+    expect(parInCases('30', '20')).toBe('1.5');
+    expect(parInCases('40', '20')).toBe('2');
+    expect(parInCases('20', '20')).toBe('1');
+  });
+  it('rounds to 2 decimals', () => {
+    expect(parInCases('10', '3')).toBe('3.33');
+  });
+  it('shows nothing when the item has no real case', () => {
+    expect(parInCases('30', '1')).toBeNull();
+    expect(parInCases('30', '')).toBeNull();
+    expect(parInCases('30', '0')).toBeNull();
+  });
+  it('shows nothing when par is blank or not a number', () => {
+    expect(parInCases('', '20')).toBeNull();
+    expect(parInCases('  ', '20')).toBeNull();
+    expect(parInCases('.', '20')).toBeNull();
+  });
+  it('par of 0 reads 0 cases', () => {
+    expect(parInCases('0', '20')).toBe('0');
+  });
+});

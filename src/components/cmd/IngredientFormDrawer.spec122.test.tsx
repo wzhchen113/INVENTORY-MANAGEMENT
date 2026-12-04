@@ -4,8 +4,11 @@
 // stores; items.tsv Save stays single-store.
 //
 // Coverage:
-//   - EDIT + `brandWide` Save calls BOTH `updateItem` (current store) AND
-//     `applyScalarsToAllStores` with the parsed par/cost/case_price (AC-3/AC-7).
+//   - EDIT + `brandWide` Save with "All stores" picked calls BOTH `updateItem`
+//     (current store) AND `applyScalarsToAllStores` with the parsed
+//     par/cost/case_price (AC-3/AC-7). The catalog picker no longer DEFAULTS
+//     to "All stores" (it opens on "Pick stores" with this store ticked), so
+//     each fan-out test picks "All stores" explicitly first.
 //   - The fan-out payload NEVER carries `current_stock` (AC-5/AC-6) —
 //     structurally it can only ever be the three CONFIG scalars.
 //   - EDIT WITHOUT `brandWide` (items.tsv) calls `updateItem` only — NO
@@ -62,7 +65,11 @@ jest.mock('../../store/useStore', () => {
       skippedCount: 1,
       skippedStoreIds: ['store-x'],
     }),
-    stores: [{ id: 'store-1', brandId: 'brand-1' }],
+    // Two brand stores so the footer store picker renders.
+    stores: [
+      { id: 'store-1', brandId: 'brand-1', name: 'Towson' },
+      { id: 'store-2', brandId: 'brand-1', name: 'Charles' },
+    ],
     currentStore: { id: 'store-1', brandId: 'brand-1' },
     vendors: [],
     catalogIngredients: [{ id: 'cat-1', defaultShelfLifeDays: null, i18nNames: {} }],
@@ -140,6 +147,12 @@ function makeItem(overrides: Partial<InventoryItem> = {}): InventoryItem {
   } as InventoryItem;
 }
 
+async function pickAllStores() {
+  await act(async () => {
+    fireEvent.press(screen.getByLabelText('section.inventory.storeScopeAll'));
+  });
+}
+
 async function pressSave() {
   await act(async () => {
     fireEvent.press(screen.getByText('SAVE  ⌘S'));
@@ -159,10 +172,11 @@ beforeEach(() => {
 });
 
 describe('IngredientFormDrawer — Spec 122 brand-wide Save fan-out', () => {
-  it('brandWide EDIT Save calls updateItem AND applyScalarsToAllStores with par/cost/case_price', async () => {
+  it('brandWide EDIT Save with "All stores" calls updateItem AND applyScalarsToAllStores with par/cost/case_price', async () => {
     render(
       <IngredientFormDrawer visible mode="edit" item={makeItem()} brandWide onClose={() => {}} />,
     );
+    await pickAllStores();
     await pressSave();
 
     // Current-store write still happens.
@@ -182,6 +196,7 @@ describe('IngredientFormDrawer — Spec 122 brand-wide Save fan-out', () => {
     render(
       <IngredientFormDrawer visible mode="edit" item={makeItem()} brandWide onClose={() => {}} />,
     );
+    await pickAllStores();
     await pressSave();
 
     const payload = mockApplyScalars.mock.calls[0][1];
@@ -212,6 +227,7 @@ describe('IngredientFormDrawer — Spec 122 brand-wide Save fan-out', () => {
         onClose={() => {}}
       />,
     );
+    await pickAllStores();
     await pressSave();
 
     expect(mockApplyScalars).toHaveBeenCalledTimes(1);

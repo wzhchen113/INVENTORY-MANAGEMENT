@@ -4,7 +4,9 @@
 //
 // Coverage:
 //   - items.tsv EDIT defaults to "This store": updateItem only, no fan-out.
-//   - catalog.tsv EDIT (`brandWide`) defaults to "All stores": fan-out with no
+//   - catalog.tsv EDIT (`brandWide`) defaults to "Pick stores" with only this
+//     store ticked (no fan-out until the user ticks more); "All stores" is an
+//     explicit click that fans out with no
 //     store list (spec 122 call shape preserved).
 //   - Switching to "All stores" from items.tsv fans out.
 //   - "Pick stores" that EXCLUDES this store strips par/cost/case_price from
@@ -99,7 +101,7 @@ import React from 'react';
 import { render, screen, fireEvent, act } from '@testing-library/react-native';
 import Toast from 'react-native-toast-message';
 import { IngredientFormDrawer } from './IngredientFormDrawer';
-import { resolveScopeStoreIds } from './StoreScopePicker';
+import { resolveScopeStoreIds, filterStoresByQuery } from './StoreScopePicker';
 import { useStore } from '../../store/useStore';
 import type { InventoryItem } from '../../types';
 
@@ -149,8 +151,70 @@ describe('IngredientFormDrawer — store scope picker', () => {
     expect(mockApplyScalars).not.toHaveBeenCalled();
   });
 
-  it('catalog.tsv EDIT defaults to "All stores": fan-out with no store list', async () => {
+  it('catalog.tsv EDIT defaults to "Pick stores" with only this store ticked: no fan-out', async () => {
     render(<IngredientFormDrawer visible mode="edit" item={makeItem()} brandWide onClose={() => {}} />);
+    expect(screen.getByLabelText('section.inventory.storeScopePick').props.accessibilityState).toEqual({ selected: true });
+    expect(screen.getByLabelText('section.inventory.storeScopeAll').props.accessibilityState).toEqual({ selected: false });
+    expect(screen.getByLabelText('Towson').props.accessibilityState).toEqual({ checked: true });
+    expect(screen.getByLabelText('Charles').props.accessibilityState).toEqual({ checked: false });
+
+    await pressText('SAVE  ⌘S');
+
+    expect(mockUpdateItem).toHaveBeenCalledTimes(1);
+    expect(mockUpdateItem.mock.calls[0][1]).toMatchObject({ parLevel: 10, casePrice: 40 });
+    expect(mockApplyScalars).not.toHaveBeenCalled();
+  });
+
+  it('catalog.tsv EDIT: ticking another store fans out to just the ticked stores', async () => {
+    render(<IngredientFormDrawer visible mode="edit" item={makeItem()} brandWide onClose={() => {}} />);
+    await press('Charles');
+    await pressText('SAVE  ⌘S');
+
+    expect(mockApplyScalars).toHaveBeenCalledWith(
+      'cat-1',
+      { parLevel: 10, costPerUnit: 3.33, casePrice: 40 },
+      ['store-1', 'store-2'],
+    );
+  });
+
+  it('store search narrows the list; "select shown" ticks only the shown stores', async () => {
+    render(<IngredientFormDrawer visible mode="edit" item={makeItem()} brandWide onClose={() => {}} />);
+    await act(async () => {
+      fireEvent.changeText(screen.getByLabelText('section.inventory.storeScopeSearch'), 'fred');
+    });
+    expect(screen.queryByLabelText('Charles')).toBeNull();
+    expect(screen.getByLabelText('Frederick')).toBeTruthy();
+
+    await press('section.inventory.storeScopeSelectShown');
+    await pressText('SAVE  ⌘S');
+
+    expect(mockApplyScalars).toHaveBeenCalledWith(
+      'cat-1',
+      { parLevel: 10, costPerUnit: 3.33, casePrice: 40 },
+      ['store-1', 'store-3'],
+    );
+  });
+
+  it('a search with no match says so', async () => {
+    render(<IngredientFormDrawer visible mode="edit" item={makeItem()} brandWide onClose={() => {}} />);
+    await act(async () => {
+      fireEvent.changeText(screen.getByLabelText('section.inventory.storeScopeSearch'), 'zzz');
+    });
+    expect(screen.getByText('section.inventory.storeScopeNoMatch')).toBeTruthy();
+  });
+
+  it('"clear" unticks every store, so Save refuses', async () => {
+    render(<IngredientFormDrawer visible mode="edit" item={makeItem()} brandWide onClose={() => {}} />);
+    await press('section.inventory.storeScopeClear');
+    await pressText('SAVE  ⌘S');
+
+    expect(mockUpdateItem).not.toHaveBeenCalled();
+    expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error', text1: 'section.inventory.storeScopeEmptyError' }));
+  });
+
+  it('catalog.tsv EDIT: clicking "All stores" fans out with no store list', async () => {
+    render(<IngredientFormDrawer visible mode="edit" item={makeItem()} brandWide onClose={() => {}} />);
+    await press('section.inventory.storeScopeAll');
     await pressText('SAVE  ⌘S');
 
     expect(mockUpdateItem).toHaveBeenCalledTimes(1);
@@ -232,6 +296,16 @@ describe('IngredientFormDrawer — store scope picker', () => {
     await pressText('CREATE  ⌘⏎');
 
     expect(mockAddItem.mock.calls.map((c) => c[0].storeId)).toEqual(['store-1', 'store-2', 'store-3']);
+  });
+});
+
+describe('filterStoresByQuery', () => {
+  const stores = [{ id: 'a', name: 'Towson' }, { id: 'b', name: 'Charles St' }, { id: 'c', name: 'Frederick' }];
+  it('blank query keeps every store', () => {
+    expect(filterStoresByQuery(stores, '  ')).toEqual(stores);
+  });
+  it('matches case-insensitively on part of the name', () => {
+    expect(filterStoresByQuery(stores, 'CHAR').map((s) => s.id)).toEqual(['b']);
   });
 });
 

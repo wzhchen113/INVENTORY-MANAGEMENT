@@ -1,8 +1,9 @@
 import React from 'react';
-import { View, Text, TouchableOpacity } from 'react-native';
+import { View, Text, TouchableOpacity, TextInput, ScrollView, Platform } from 'react-native';
 import { useCmdColors, CmdRadius } from '../../theme/colors';
 import { mono } from '../../theme/typography';
 import { useT } from '../../hooks/useT';
+import { matchesQuery } from '../../i18n/matchesQuery';
 import type { Store } from '../../types';
 
 // Ingredient Save store scope — which stores a Save (edit) or Create (new)
@@ -45,6 +46,12 @@ export function resolveScopeStoreIds(
   return brandStores.filter((s) => picked.has(s.id)).map((s) => s.id);
 }
 
+/** Brand stores whose name matches the search (all of them when blank). */
+export function filterStoresByQuery<S extends Pick<Store, 'id' | 'name'>>(stores: S[], query: string): S[] {
+  if (!query.trim()) return stores;
+  return stores.filter((s) => matchesQuery(query, [s.name]));
+}
+
 interface Props {
   scope: StoreScope;
   onChange: (next: StoreScope) => void;
@@ -58,6 +65,8 @@ export const StoreScopePicker: React.FC<Props> = ({ scope, onChange, brandStores
   const C = useCmdColors();
   const T = useT();
   const selfName = brandStores.find((s) => s.id === selfStoreId)?.name ?? '';
+  const [query, setQuery] = React.useState('');
+  const shownStores = React.useMemo(() => filterStoresByQuery(brandStores, query), [brandStores, query]);
 
   const renderOption = (value: StoreScopeMode, label: string) => {
     const on = scope.mode === value;
@@ -84,7 +93,25 @@ export const StoreScopePicker: React.FC<Props> = ({ scope, onChange, brandStores
     onChange({ ...scope, storeIds: has ? scope.storeIds.filter((x) => x !== id) : [...scope.storeIds, id] });
   };
 
+  const selectShown = () => {
+    const next = new Set(scope.storeIds);
+    for (const s of shownStores) next.add(s.id);
+    onChange({ ...scope, storeIds: Array.from(next) });
+  };
+  const clearPicked = () => onChange({ ...scope, storeIds: [] });
+
   const pickedCount = resolveScopeStoreIds(scope, brandStores, selfStoreId).length;
+
+  const smallButton = (label: string, onPress: () => void) => (
+    <TouchableOpacity
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={{ paddingVertical: 3, paddingHorizontal: 8, borderRadius: CmdRadius.sm, borderWidth: 1, borderColor: C.border }}
+    >
+      <Text style={{ fontFamily: mono(500), fontSize: 10, color: C.fg2 }}>{label}</Text>
+    </TouchableOpacity>
+  );
 
   return (
     <View style={{ gap: 6 }} accessibilityRole="radiogroup" accessibilityLabel={T('section.inventory.storeScopeLabel')}>
@@ -97,8 +124,33 @@ export const StoreScopePicker: React.FC<Props> = ({ scope, onChange, brandStores
         {renderOption('pick', T('section.inventory.storeScopePick'))}
       </View>
       {scope.mode === 'pick' ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          {brandStores.map((s) => {
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <View style={{
+            flex: 1, maxWidth: 260, height: 26, paddingHorizontal: 8, justifyContent: 'center',
+            backgroundColor: C.panel2, borderWidth: 1, borderColor: C.border, borderRadius: CmdRadius.sm,
+          }}>
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder={T('section.inventory.storeScopeSearch')}
+              placeholderTextColor={C.fg3}
+              accessibilityLabel={T('section.inventory.storeScopeSearch')}
+              style={{
+                fontFamily: mono(400), fontSize: 11, color: C.fg,
+                ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : {}),
+              }}
+            />
+          </View>
+          {smallButton(T('section.inventory.storeScopeSelectShown'), selectShown)}
+          {smallButton(T('section.inventory.storeScopeClear'), clearPicked)}
+        </View>
+      ) : null}
+      {scope.mode === 'pick' ? (
+        <ScrollView style={{ maxHeight: 120 }} contentContainerStyle={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          {shownStores.length === 0 ? (
+            <Text style={{ fontFamily: mono(400), fontSize: 10, color: C.fg3 }}>{T('section.inventory.storeScopeNoMatch')}</Text>
+          ) : null}
+          {shownStores.map((s) => {
             const on = scope.storeIds.includes(s.id);
             return (
               <TouchableOpacity
@@ -124,7 +176,7 @@ export const StoreScopePicker: React.FC<Props> = ({ scope, onChange, brandStores
               ? T('section.inventory.storeScopeNonePicked')
               : T('section.inventory.storeScopePickedCount', { count: pickedCount })}
           </Text>
-        </View>
+        </ScrollView>
       ) : null}
       <Text style={{ fontFamily: mono(400), fontSize: 9.5, color: C.fg3, lineHeight: 13 }}>
         {mode === 'edit' ? T('section.inventory.storeScopeEditHelp') : T('section.inventory.storeScopeNewHelp')}

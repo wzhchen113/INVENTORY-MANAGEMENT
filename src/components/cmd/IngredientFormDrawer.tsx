@@ -26,8 +26,10 @@ interface Props {
   item?: InventoryItem;
   /**
    * Spec 122 — when true (the brand-level catalog.tsv view), the Save store
-   * scope DEFAULTS to "All stores" (par/cost/case_price fan out to every store
-   * of the brand). Default false = items.tsv, scope defaults to "This store".
+   * scope DEFAULTS to "Pick stores" with only the edited row's store ticked;
+   * the admin ticks the other stores (or picks "All stores") that par/cost/
+   * case_price should go to. Default false = items.tsv, scope defaults to
+   * "This store".
    * Either way the admin can switch the scope in the footer picker.
    */
   brandWide?: boolean;
@@ -230,7 +232,10 @@ export const IngredientFormDrawer: React.FC<Props> = ({ visible, mode, item, bra
     () => stores.filter((s) => s.brandId === currentStore.brandId),
     [stores, currentStore.brandId],
   );
-  const defaultScopeMode = mode === 'edit' && brandWide ? 'all' : 'this';
+  // catalog.tsv EDIT opens on "Pick stores" with only the edited row's store
+  // ticked, so par/cost/case price never fan out to every store unless the
+  // user ticks the stores (or clicks "All stores") themselves.
+  const defaultScopeMode = mode === 'edit' && brandWide ? 'pick' : 'this';
   const [scope, setScope] = React.useState<StoreScope>(() => initialStoreScope(defaultScopeMode, selfStoreId));
   const [vendorDrawerOpen, setVendorDrawerOpen] = React.useState(false);
   // Spec 119 — in-flight guard for the brand-wide "Apply vendors to all stores"

@@ -34,6 +34,7 @@ import { PhoneCatalogList } from './phone/PhoneCatalogList';
 import { getLocalizedName } from '../../../i18n/localizedName';
 import { matchesQuery } from '../../../i18n/matchesQuery';
 import { unitLabel } from '../../../utils/enumLabels';
+import { NO_VENDOR, groupVendorIds, matchesVendorFilter } from './catalogVendorFilter';
 
 const shortId = (id: string): string => (id.length > 8 ? id.slice(0, 6) : id);
 const isUnfinished = (i: InventoryItem) => !i.costPerUnit || i.costPerUnit === 0;
@@ -56,6 +57,8 @@ interface Group {
   storeCount: number;
   unfinished: boolean;
   primary: InventoryItem;  // first row — used for ID + base properties
+  /** Vendors linked to this ingredient at any store (empty = no vendor). */
+  vendorIds: Set<string>;
   /** Spec 040 P3 — passed through to getLocalizedName for display + search. */
   i18nNames?: import('../../../types').LocalizedNames;
 }
@@ -97,6 +100,9 @@ export default function InventoryCatalogMode({ selectedName, onSelectName, topSl
 
   const [filterText, setFilterText]         = React.useState('');
   const [categoryFilter, setCategoryFilter] = React.useState<string | null>(null);
+  // Vendor id, NO_VENDOR, or null (all vendors). Combines with the category
+  // filter and the search box.
+  const [vendorFilter, setVendorFilter]     = React.useState<string | null>(null);
   const [showUnfinished, setShowUnfinished] = React.useState(false);
   const [tabId, setTabId]                   = React.useState('ingredient.tsx');
   const [newDrawerOpen, setNewDrawerOpen]   = React.useState(false);
@@ -132,6 +138,7 @@ export default function InventoryCatalogMode({ selectedName, onSelectName, topSl
           storeCount: 0,
           unfinished: false,
           primary: it,
+          vendorIds: new Set(),
           // Spec 040 P3 — carry the catalog-hydrated i18n names so the
           // list display + filter / sort logic can use them downstream.
           // Any row from this group has the same i18nNames (it's a catalog
@@ -161,6 +168,7 @@ export default function InventoryCatalogMode({ selectedName, onSelectName, topSl
     for (const g of map.values()) {
       g.storeCount = new Set(g.rows.map((r) => r.storeId)).size;
       g.unfinished = g.rows.some(isUnfinished);
+      g.vendorIds = groupVendorIds(g.rows);
     }
     // Spec 040 P3 / Q5 — sort by current-locale display name.
     return Array.from(map.values()).sort((a, b) =>
@@ -192,9 +200,10 @@ export default function InventoryCatalogMode({ selectedName, onSelectName, topSl
       }
       if (categoryFilter && g.category !== categoryFilter) return false;
       if (showUnfinished && !g.unfinished) return false;
+      if (!matchesVendorFilter(g.vendorIds, vendorFilter)) return false;
       return true;
     });
-  }, [groups, filterText, categoryFilter, showUnfinished, locale, ingredientCats]);
+  }, [groups, filterText, categoryFilter, showUnfinished, vendorFilter, locale, ingredientCats]);
 
   // Auto-select on first render only — once the user (or items.tsv mode)
   // has a selection, keep it even when filters narrow it out of view.
@@ -246,6 +255,25 @@ export default function InventoryCatalogMode({ selectedName, onSelectName, topSl
     return m;
   }, [groups]);
   const unfinishedCount = React.useMemo(() => groups.filter((g) => g.unfinished).length, [groups]);
+
+  // Vendor chips: this brand's vendors, A→Z, with how many catalog
+  // ingredients each one supplies at any store.
+  const brandVendors = React.useMemo(
+    () => vendors
+      .filter((v) => !v.brandId || v.brandId === currentStore.brandId)
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    [vendors, currentStore.brandId],
+  );
+  const vendorCounts = React.useMemo(() => {
+    const m: Record<string, number> = {};
+    let none = 0;
+    for (const g of groups) {
+      if (g.vendorIds.size === 0) none += 1;
+      for (const id of g.vendorIds) m[id] = (m[id] || 0) + 1;
+    }
+    return { byId: m, none };
+  }, [groups]);
 
   // Stock-weighted avg cost; falls back to simple mean if no stock anywhere.
   const selAvgCost = sel
@@ -429,6 +457,37 @@ export default function InventoryCatalogMode({ selectedName, onSelectName, topSl
               />
             ) : null}
           </ScrollView>
+          {/* Vendor filter — see which ingredients each vendor supplies. */}
+          {brandVendors.length > 0 ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 6 }}
+            >
+              <FilterChip
+                label={T('section.inventory.vendorFilterAll')}
+                selected={!vendorFilter}
+                onPress={() => setVendorFilter(null)}
+              />
+              {brandVendors.map((v) => (
+                <FilterChip
+                  key={v.id}
+                  label={v.name}
+                  count={vendorCounts.byId[v.id] || 0}
+                  selected={vendorFilter === v.id}
+                  onPress={() => setVendorFilter(vendorFilter === v.id ? null : v.id)}
+                />
+              ))}
+              {vendorCounts.none > 0 || vendorFilter === NO_VENDOR ? (
+                <FilterChip
+                  label={T('section.inventory.vendorFilterNone')}
+                  count={vendorCounts.none}
+                  selected={vendorFilter === NO_VENDOR}
+                  onPress={() => setVendorFilter(vendorFilter === NO_VENDOR ? null : NO_VENDOR)}
+                />
+              ) : null}
+            </ScrollView>
+          ) : null}
           {/* Spec 049 — bulk-copy pill (super-admin only). Visible whenever
               the selection set is non-empty; hidden for non-super-admin
               roles entirely, so admin/master never see the affordance. */}
@@ -876,8 +935,9 @@ export default function InventoryCatalogMode({ selectedName, onSelectName, topSl
         // when the current store has no row. Fixes the wrong-store binding that
         // showed + saved par/cost to an arbitrary store.
         item={sel && (sel.rows.find((r) => r.storeId === currentStore.id) ?? sel.primary)}
-        // Spec 122 — catalog.tsv Save fans par/cost/case_price out to every
-        // store of the brand (items.tsv passes no flag → single-store).
+        // Spec 122 — catalog.tsv Save can fan par/cost/case_price out to
+        // other stores; the picker opens on "Pick stores" with only this
+        // store ticked (items.tsv passes no flag → "This store").
         brandWide
         onClose={() => setEditDrawerOpen(false)}
       />

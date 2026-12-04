@@ -117,6 +117,20 @@ export function showEodCountModeControl(caseQty: string): boolean {
   return Number.isFinite(n) && n > 1;
 }
 
+// Par readback in cases: par is entered in the tracking unit, and `caseQty`
+// is how many tracking units come in one case, so cases = par ÷ caseQty.
+// Returns null (show nothing) when the item has no real case (case size
+// blank / ≤ 1, the same rule as the EOD count-mode control) or par is blank.
+// Rounded to 2 decimals with trailing zeros dropped. Pure — exported for jest.
+export function parInCases(parLevel: string, caseQty: string): string | null {
+  if (!showEodCountModeControl(caseQty)) return null;
+  if (parLevel.trim() === '') return null;
+  const par = parseFloat(parLevel);
+  if (!Number.isFinite(par) || par < 0) return null;
+  const cases = par / parseFloat(caseQty);
+  return String(Math.round(cases * 100) / 100);
+}
+
 // Sentinel value for the "+ new vendor" inline-add option in the vendor
 // dropdown. Picked so it can never collide with a real UUID.
 export const NEW_VENDOR_SENTINEL = '__new_vendor__';
@@ -1218,7 +1232,19 @@ export const IngredientForm: React.FC<Props> = ({ mode, values, onChange, autoFo
       <View style={{ height: 14 }} />
       <SectionCaption tone="fg3" size={9.5}>THRESHOLDS · par-based reorder</SectionCaption>
       <View style={{ flexDirection: 'row', gap: 10, marginTop: 8, marginBottom: 14 }}>
-        <InputLine label="par"        value={values.parLevel} onChangeText={(v) => set('parLevel', v)} monoFont width="33%" numericOnly />
+        {(() => {
+          // Show the par in cases as you type when the item comes in cases.
+          const cases = parInCases(values.parLevel, values.caseQty);
+          const caseVars = { count: cases ?? '', size: values.caseQty, unit: values.unit || 'each' };
+          const help = cases === null
+            ? undefined
+            : cases === '1'
+              ? T('section.inventory.parInOneCase', caseVars)
+              : T('section.inventory.parInCases', caseVars);
+          return (
+            <InputLine label="par" value={values.parLevel} onChangeText={(v) => set('parLevel', v)} monoFont width="33%" numericOnly help={help} />
+          );
+        })()}
         <InputLine label="reorder pt" value={values.reorderPoint} placeholder={isNew ? 'optional' : ''} monoFont width="33%" readOnly help={isNew ? '' : 'schema pending'} />
         <InputLine label="max"        value={values.max} placeholder={isNew ? 'optional' : ''} monoFont width="33%" readOnly />
       </View>
